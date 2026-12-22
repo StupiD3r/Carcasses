@@ -1,4 +1,4 @@
-"""Builds Island Rogue's tools, bow, supplies, clothing and bags, plus the hands that hold the tools.
+"""Builds Carcasses' tools, bow, supplies, clothing and bags, plus the hands that hold the tools.
 
 Run:  blender --background --factory-startup --python build_items.py -- <glb output folder>
 Writes items.blend next to this file and one .glb per model. The game's icons are renders of these models.

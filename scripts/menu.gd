@@ -112,8 +112,7 @@ func _button(parent: Node, text: String, action: Callable) -> Button:
 
 
 func _build_main() -> void:
-	var v := _page("main", "ISLAND\nROGUE", 84)
-	v.get_child(0).add_theme_constant_override("line_spacing", -14)
+	var v := _page("main", "CARCASSES", 84)
 	_text(v, "Survive the nights", 20, AMBER)
 	_gap(v, 34)
 	_button(v, "Play", _on_play)

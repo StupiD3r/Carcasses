@@ -1,4 +1,4 @@
-"""Builds Island Rogue's six tactical survivors: mesh, vertex colours, rig, animations.
+"""Builds Carcasses' six tactical survivors: mesh, vertex colours, rig, animations.
 
 Run:  blender --background --factory-startup --python build_characters.py -- <glb output folder>
 Writes characters.blend and preview renders next to this file, and one .glb per character.

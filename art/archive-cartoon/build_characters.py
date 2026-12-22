@@ -1,4 +1,4 @@
-"""Builds Island Rogue's five playable characters from scratch: mesh, rig, animations.
+"""Builds Carcasses' five playable characters from scratch: mesh, rig, animations.
 
 Run:  blender --background --factory-startup --python build_characters.py -- <glb output folder>
 Writes characters.blend and preview renders next to this file, and one .glb per character.

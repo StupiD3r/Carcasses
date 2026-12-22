@@ -1,4 +1,4 @@
-"""Synthesises Island Rogue's gun sounds from noise and tones (no samples used).
+"""Synthesises Carcasses' gun sounds from noise and tones (no samples used).
 
 Run:  python build_sounds.py <output folder>
 """

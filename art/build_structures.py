@@ -1,4 +1,4 @@
-"""Builds Island Rogue's building pieces: log cabin parts on a 2.5 m grid.
+"""Builds Carcasses' building pieces: log cabin parts on a 2.5 m grid.
 
 Run:  blender --background --factory-startup --python build_structures.py -- <glb output folder>
 Writes structures.blend next to this file, and one .glb per piece.

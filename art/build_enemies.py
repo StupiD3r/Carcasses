@@ -1,4 +1,4 @@
-"""Builds Island Rogue's enemies on the same body, rig and palette as the survivors.
+"""Builds Carcasses' enemies on the same body, rig and palette as the survivors.
 
 Run:  blender --background --factory-startup --python build_enemies.py -- <glb output folder>
 Set ONLY=grunt,runner to build some of them. Writes enemies.blend (full builds) and preview_enemies*.png.

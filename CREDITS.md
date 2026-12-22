@@ -9,17 +9,17 @@ Each pack's original `License.txt` is kept next to its files in `assets/kenney/`
 
 Downloaded 2026-12-21. The full original downloads are kept outside the project in `Documents\island-rogue-downloads`.
 
-The six playable characters in `assets/characters/` are original, made for this game in Blender. Their source is in `Documents\island-rogue-art`.
+The six playable characters in `assets/characters/` are original, made for this game in Blender. Their source is in `art/`.
 
 The guns, first-person arms, grenade and ammo boxes in `assets/guns/`, and the synthesised gun sounds in
-`assets/sounds/`, are original to this project. Source: `Documents\island-rogue-art` (`build_guns.py`, `build_sounds.py`).
+`assets/sounds/`, are original to this project. Source: `art/` (`build_guns.py`, `build_sounds.py`).
 
 The scenery in `assets/island/` (trees, rocks, plants, camps, crates, barrels, supply cases, totems) and the shaders in
-`shaders/` are original to this project. Source: `Documents\island-rogue-art\build_island.py`.
+`shaders/` are original to this project. Source: `art/build_island.py`.
 
-The enemies in `assets/enemies/` are original to this project. Source: `Documents\island-rogue-art\build_enemies.py`.
+The enemies in `assets/enemies/` are original to this project. Source: `art/build_enemies.py`.
 
 The tools, bow, supplies, clothing and bags in `assets/items/` are original to this project, and the item icons are
-renders of them. Source: `Documents\island-rogue-art\build_items.py`.
+renders of them. Source: `art/build_items.py`.
 
 The building pieces and mallet in `assets/structures/` are original too (`build_structures.py` in the same folder).

@@ -1,4 +1,4 @@
-"""Builds Island Rogue's guns, first-person arms, grenade and ammo boxes.
+"""Builds Carcasses' guns, first-person arms, grenade and ammo boxes.
 
 Run:  blender --background --factory-startup --python build_guns.py -- <glb output folder>
 Writes guns.blend and preview_guns.png next to this file, and one .glb per model.

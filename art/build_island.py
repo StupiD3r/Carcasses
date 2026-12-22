@@ -1,4 +1,4 @@
-"""Builds Island Rogue's scenery: trees, rocks, plants, camp props and loot containers.
+"""Builds Carcasses' scenery: trees, rocks, plants, camp props and loot containers.
 
 Run:  blender --background --factory-startup --python build_island.py -- <glb output folder>
 Writes island.blend and preview_island.png next to this file, and one .glb per model.

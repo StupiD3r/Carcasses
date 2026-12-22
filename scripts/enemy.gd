@@ -1,5 +1,5 @@
 extends CharacterBody3D
-## Enemy types. The infected, raiders and drones are built by island-rogue-art/build_enemies.py.
+## Enemy types. The infected, raiders and drones are built by art/build_enemies.py.
 ##  grunt   - infected: walks at you and hits
 ##  runner  - sprinter: small, fast, lunges
 ##  brute   - enforcer with a sledgehammer: big, slow, hits hard
