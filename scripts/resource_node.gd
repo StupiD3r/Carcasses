@@ -1,0 +1,94 @@
+extends StaticBody3D
+## Harvestable tree / rock / gold ore. Drops its resource when destroyed.
+
+const DATA := {
+	"tree": {"name": "Tree", "tool": "axe", "needs": 0, "hp": 10.0, "drop": "wood", "min": 4, "max": 6},
+	"rock": {"name": "Rock", "tool": "pickaxe", "needs": 1, "hp": 14.0, "drop": "stone", "min": 3, "max": 5},
+	"gold": {"name": "Gold Ore", "tool": "pickaxe", "needs": 2, "hp": 24.0, "drop": "gold", "min": 3, "max": 6},
+}
+
+var kind := "tree"
+var hp := 10.0
+var visual: Node3D
+
+
+func _ready() -> void:
+	add_to_group("resource")
+	hp = DATA[kind]["hp"]
+	visual = Node3D.new()
+	add_child(visual)
+	match kind:
+		"tree": _build_tree()
+		"rock": _build_rock(false)
+		"gold": _build_rock(true)
+
+
+const DIR := "res://assets/island/"
+
+
+func _build_tree() -> void:
+	# Oaks on the low ground, pines taking over uphill, and the odd dead tree.
+	var m: Node3D
+	if randf() < 0.05:
+		m = Models.spawn_sized(DIR + "dead.glb", randf_range(4.5, 6.5))
+	elif randf() < smoothstep(3.5, 9.0, position.y):
+		m = Models.spawn_sized(DIR + ["pine_a", "pine_b"].pick_random() + ".glb", randf_range(8.0, 13.0))
+	else:
+		m = Models.spawn_sized(DIR + ["oak_a", "oak_b", "oak_c"].pick_random() + ".glb", randf_range(6.5, 9.5))
+	visual.add_child(m)
+	var col := CollisionShape3D.new()
+	var shape := CylinderShape3D.new()
+	shape.radius = 0.42
+	shape.height = 4.0
+	col.shape = shape
+	col.position.y = 2.0
+	add_child(col)
+
+
+func _build_rock(with_gold: bool) -> void:
+	var list: Array = ["ore_a", "ore_b"] if with_gold else ["rock_a", "rock_b", "rock_c", "rock_d"]
+	var m := Models.spawn(DIR + list.pick_random() + ".glb")
+	var raw := Models.aabb(m)
+	var target_w := randf_range(1.8, 2.8)
+	m.scale = Vector3.ONE * (target_w / maxf(raw.size.x, raw.size.z))
+	visual.add_child(m)
+	var box := Models.aabb(m)
+	var col := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = box.size * Vector3(0.8, 0.95, 0.8)
+	col.shape = shape
+	col.position = box.get_center()
+	add_child(col)
+
+
+func get_prompt() -> String:
+	var d: Dictionary = DATA[kind]
+	var needs: int = d["needs"]
+	if Game.tool_tier(d["tool"]) < needs:
+		return "%s  (needs %s %s)" % [d["name"], Game.TIER_NAMES[needs], Game.TOOL_NAMES[d["tool"]]]
+	return "%s  %d HP" % [d["name"], ceili(hp)]
+
+
+func harvest() -> void:
+	if hp <= 0.0:
+		return
+	var d: Dictionary = DATA[kind]
+	var tier := Game.tool_tier(d["tool"])
+	if tier < int(d["needs"]):
+		Game.say("You need a %s %s" % [Game.TIER_NAMES[d["needs"]], Game.TOOL_NAMES[d["tool"]]], Color(1, 0.6, 0.5))
+		_shake(0.3)
+		return
+	hp -= Game.HARVEST_DAMAGE[tier] * Game.harvest_mult()
+	_shake(1.0)
+	if hp <= 0.0:
+		var amount := randi_range(d["min"], d["max"])
+		if d["drop"] == "gold":
+			amount = roundi(amount * Game.gold_mult())
+		Game.add_item(d["drop"], amount)
+		queue_free()
+
+
+func _shake(strength: float) -> void:
+	var t := create_tween()
+	t.tween_property(visual, "scale", Vector3(1.0 + 0.08 * strength, 1.0 - 0.06 * strength, 1.0 + 0.08 * strength), 0.05)
+	t.tween_property(visual, "scale", Vector3.ONE, 0.12)

@@ -1,0 +1,629 @@
+extends CharacterBody3D
+## First-person player: movement, dash, stamina, cleaving swings, interacting, eating.
+
+signal died
+
+const WALK_SPEED := 6.5
+const SPRINT_MULT := 1.55
+const JUMP_VELOCITY := 8.5
+const GRAVITY := 22.0
+const MOUSE_SENS := 0.0025
+const REACH := 3.4
+const CLEAVE_RANGE := 3.6
+const CLEAVE_ANGLE := 0.55  # cos of half-angle (~57 degrees each side)
+const SWING_TIME := 0.32
+const WORLD_LIMIT := 104.0
+const DASH_SPEED := 24.0
+const DASH_TIME := 0.18
+const DASH_COOLDOWN := 1.1
+const DASH_STAMINA := 20.0
+const IFRAMES := 0.35
+const BASE_FOV := 80.0
+const BOW_CHARGE := 0.55
+const Arrow = preload("res://scripts/arrow.gd")
+const Gun = preload("res://scripts/gun.gd")
+const Grenade = preload("res://scripts/grenade.gd")
+const Builder = preload("res://scripts/builder.gd")
+const WEAPONS := ["sword", "bow", "gun", "pistol"]  # keys 1 to 4
+
+var cam: Camera3D
+var ray: RayCast3D
+var hand: Node3D
+
+var health := 100.0
+var stamina := 100.0
+var stamina_delay := 0.0
+var air_jumps_left := 0
+var attack_cd := 0.0
+var dash_cd := 0.0
+var dash_time := 0.0
+var dash_dir := Vector3.ZERO
+var dash_hit := {}
+var bob_time := 0.0
+var invuln := 0.0
+var knock := Vector3.ZERO
+var move_vel := Vector3.ZERO
+var shake := 0.0
+var dead := false
+var ui_open := false  # crafting menu / pause: no look, move or attack
+var aim_target = null
+var weapon := "sword"   # one of WEAPONS
+var gun: Gun
+var builder: Builder
+var grenade_cd := 0.0
+var charge := 0.0
+var charging := false
+const STEP_HEIGHT := 0.6
+var step_lift := 0.0  # height just stepped up, still being eased into the view
+var step_from := Vector3.ZERO  # where the last physics step began
+
+
+func _ready() -> void:
+	add_to_group("player")
+	collision_layer = 2
+	collision_mask = 1 | 16  # scenery, and what you build
+	floor_max_angle = deg_to_rad(50)  # stairs are steep
+
+	var col := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.4
+	cap.height = 1.8
+	col.shape = cap
+	col.position.y = 0.9
+	add_child(col)
+
+	cam = Camera3D.new()
+	cam.position.y = 1.6
+	cam.fov = BASE_FOV
+	cam.far = 600
+	cam.near = 0.03
+	add_child(cam)
+
+	ray = RayCast3D.new()
+	ray.target_position = Vector3(0, 0, -REACH)
+	ray.collision_mask = 1 | 4 | 8 | 16  # world, enemies, dropped bags, buildings
+	ray.add_exception(self)
+	cam.add_child(ray)
+
+	# Held item, bottom-right of the view.
+	hand = Node3D.new()
+	hand.position = Vector3(0.45, -0.35, -0.6)
+	cam.add_child(hand)
+	gun = Gun.new()
+	gun.player = self
+	cam.add_child(gun)
+	builder = Builder.new()
+	builder.player = self
+	add_child(builder)
+	_refresh_hand()
+	Game.inventory_changed.connect(_refresh_hand)
+
+	health = Game.max_health()
+	stamina = Game.max_stamina()
+	ui_open = true  # until a class is picked
+
+
+const ITEMS := "res://assets/items/"
+var bow_rig := {}  # moving parts of the bow in hand
+var hand_key := ""
+
+
+func _hand_key() -> String:
+	if builder.active:
+		return "mallet1"
+	if weapon == "bow":
+		return "bow%d" % Game.tool_tier("bow")
+	if aim_target and is_instance_valid(aim_target) and aim_target.is_in_group("resource"):
+		var tool: String = "axe" if aim_target.kind == "tree" else "pickaxe"
+		if Game.tool_tier(tool) > 0:
+			return "%s%d" % [tool, Game.tool_tier(tool)]
+	return "sword%d" % Game.tool_tier("sword")
+
+
+## Guns only show while they are the chosen weapon and still worn.
+func _refresh_gun() -> void:
+	if weapon in ["gun", "pistol"] and not Game.equip.has(weapon):
+		weapon = "sword"
+	gun.hold(Game.equip.get(weapon) if weapon in ["gun", "pistol"] and not builder.active else null)
+	hand.visible = gun.item == null
+
+
+## Pick up the best weapon you have (when a run starts).
+func ready_weapon() -> void:
+	for w in ["gun", "pistol", "sword", "bow"]:
+		if Game.equip.has(w):
+			_set_weapon(w)
+			return
+
+
+func _refresh_hand(force := true) -> void:
+	_refresh_gun()
+	var key := _hand_key()
+	if key == hand_key and not force:
+		return
+	hand_key = key
+	for c in hand.get_children():
+		c.queue_free()
+	var tool := key.left(key.length() - 1)
+	var tier := int(key.right(1))
+	var holder := Node3D.new()
+	hand.add_child(holder)
+	bow_rig = {}
+	if tool == "bow":
+		if tier > 0:
+			_string_bow(holder, tier)
+		return
+	# The haft stands in the fist, leaning forward and in towards the middle of the view.
+	holder.position = Vector3(-0.17, 0.05, 0.08)
+	holder.rotation = Vector3(-0.35, 0.18, 0.22)
+	_add_arms(holder, "arm_tool" if tier > 0 else "arm_fist")
+	if tier > 0:
+		var m := Models.spawn(Builder.Piece.DIR + "mallet.glb" if tool == "mallet" else "%s%s_%d.glb" % [ITEMS, tool, tier])
+		m.rotation.y = 0.45 if tool == "sword" else 0.8  # turned in the fist, so you see its side
+		holder.add_child(m)
+
+
+func _add_arms(holder: Node3D, file: String) -> Node3D:
+	var arms := Models.spawn(ITEMS + file + ".glb")
+	holder.add_child(arms)
+	gun.tint_sleeves(arms)
+	return arms
+
+
+## Bow in the left hand; the right hand, arrow and string all move with the draw.
+func _string_bow(holder: Node3D, tier: int) -> void:
+	holder.position = Vector3(-0.36, 0.24, -0.06)
+	holder.rotation = Vector3(0, 0, -0.38)
+	var bow := Models.spawn("%sbow_%d.glb" % [ITEMS, tier])
+	bow.find_child("string", true, false).visible = false  # the straight one is for the icon
+	holder.add_child(bow)
+	bow_rig = {"hand": _add_arms(holder, "arms_bow").find_child("arm_r", true, false), "arrow": Models.spawn(ITEMS + "arrow.glb"), "strings": []}
+	holder.add_child(bow_rig["arrow"])
+	for i in 2:
+		var s := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(0.003, 0.003, 1.0)
+		s.mesh = box
+		s.material_override = Game.mat(Color(0.62, 0.58, 0.47))
+		holder.add_child(s)
+		bow_rig["strings"].append(s)
+	_pose_bow()
+
+
+func _pose_bow() -> void:
+	if bow_rig.is_empty():
+		return
+	var nock := Vector3(0, 0, 0.15 + 0.25 * charge)
+	bow_rig["hand"].position = nock
+	bow_rig["arrow"].position = nock + Vector3(0, 0, -0.35)
+	bow_rig["arrow"].visible = attack_cd <= 0.0
+	for i in 2:
+		var tip := Vector3(0, 0.48 if i == 0 else -0.48, 0.15)
+		var along := nock - tip
+		bow_rig["strings"][i].transform = Transform3D(Basis.looking_at(along, Vector3.RIGHT).scaled_local(Vector3(1, 1, along.length())), (tip + nock) * 0.5)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if dead or ui_open:
+		return
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		var sens := MOUSE_SENS * Settings.mouse * cam.fov / BASE_FOV  # slower when zoomed in
+		rotation.y -= event.relative.x * sens
+		cam.rotation.x = clampf(cam.rotation.x - event.relative.y * sens, -1.5, 1.5)
+	elif event is InputEventMouseButton and event.pressed and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED \
+			and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		var step := 1 if event.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1
+		if builder.active:
+			builder.cycle(step)
+		else:
+			_cycle_weapon(step)
+	elif event is InputEventMouseButton and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		get_viewport().set_input_as_handled()
+
+
+func _process(delta: float) -> void:
+	_smooth_view(delta)
+	# Screen shake (unaffected by hitstop so it still reads during the freeze).
+	var real_delta := delta / maxf(Engine.time_scale, 0.01)
+	shake = move_toward(shake, 0.0, real_delta * 2.5)
+	var s := shake * shake
+	cam.h_offset = randf_range(-1, 1) * s * 0.35
+	cam.v_offset = randf_range(-1, 1) * s * 0.35
+	# FOV kick when sprinting or dashing.
+	var target_fov := BASE_FOV
+	if dash_time > 0.0:
+		target_fov = BASE_FOV + 22.0
+	elif gun.aiming:
+		target_fov = 56.0
+	elif Input.is_action_pressed("sprint") and Vector2(velocity.x, velocity.z).length() > WALK_SPEED * 1.1:
+		target_fov = BASE_FOV + 8.0
+	cam.fov = lerpf(cam.fov, target_fov, minf(real_delta * 10.0, 1.0))
+	var flat_speed := Vector2(velocity.x, velocity.z).length()
+	if is_on_floor() and flat_speed > 1.0:
+		bob_time += delta * flat_speed * 1.6
+	var bob := Vector3(cos(bob_time) * 0.02, absf(sin(bob_time)) * 0.03, 0) * minf(flat_speed / WALK_SPEED, 1.5)
+	hand.position = Vector3(0.45, -0.35, -0.6) + bob
+	_pose_bow()
+
+
+## Physics runs 60 times a second; screens are often faster. Glide the view between the steps.
+func _smooth_view(delta: float) -> void:
+	step_lift = lerpf(step_lift, 0.0, minf(delta * 14.0, 1.0))
+	var gap := step_from - global_position
+	if gap.length() > 2.0:
+		gap = Vector3.ZERO  # moved somewhere else entirely
+	var k := 1.0 - Engine.get_physics_interpolation_fraction()
+	cam.position = Vector3(0, 1.6 - step_lift, 0) + global_transform.basis.inverse() * gap * k
+
+
+## Walk up onto a doorstep or any low edge instead of stopping dead against it.
+func _step_up(delta: float) -> void:
+	var ahead := Vector3(velocity.x, 0, velocity.z)
+	if not is_on_floor() or velocity.y > 0.1 or ahead.length() < 0.5:
+		return
+	var move := ahead * delta + ahead.normalized() * 0.12
+	var hit := KinematicCollision3D.new()
+	if not test_move(global_transform, move, hit) or hit.get_normal().angle_to(Vector3.UP) <= floor_max_angle:
+		return
+	# Lowest lift that clears it, so you don't bang your head on a door frame.
+	for h: float in [0.15, 0.3, 0.45, STEP_HEIGHT]:
+		var up := Vector3(0, h, 0)
+		var raised := global_transform.translated(up)
+		if test_move(global_transform, up):
+			return
+		if test_move(raised, move):
+			continue
+		if test_move(raised.translated(move), -up, hit) and hit.get_normal().angle_to(Vector3.UP) <= floor_max_angle:
+			var rise := h + hit.get_travel().y
+			if rise > 0.02:
+				global_position.y += rise + 0.01
+				step_from.y += rise + 0.01
+				step_lift += rise
+		return
+
+
+func _physics_process(delta: float) -> void:
+	step_from = global_position
+	if dead:
+		return
+	var controls := not ui_open and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	var in_water := global_position.y < -0.9
+	invuln -= delta
+	dash_cd -= delta
+
+	# Gravity / swimming.
+	if in_water:
+		velocity.y = move_toward(velocity.y, -1.0, GRAVITY * 0.3 * delta)
+		if controls and Input.is_action_pressed("jump"):
+			velocity.y = 3.5
+	elif dash_time > 0.0:
+		velocity.y = maxf(velocity.y, 0.0)
+	elif not is_on_floor():
+		velocity.y -= GRAVITY * delta
+	else:
+		air_jumps_left = Game.air_jumps()
+
+	# Movement.
+	var input := Vector2.ZERO
+	if controls:
+		input = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var dir := (transform.basis * Vector3(input.x, 0, input.y)).normalized()
+	var speed := WALK_SPEED * Game.speed_mult() * Game.weight_mult()
+	if gun.aiming:
+		speed *= 0.6
+	var sprinting: bool = controls and not gun.aiming and Input.is_action_pressed("sprint") and input != Vector2.ZERO and stamina > 0.0
+	if sprinting:
+		speed *= SPRINT_MULT
+		stamina = maxf(stamina - 18.0 * delta, 0.0)
+		stamina_delay = 0.8
+	else:
+		stamina_delay -= delta
+		if stamina_delay <= 0.0:
+			stamina = minf(stamina + 35.0 * delta, Game.max_stamina())
+	if in_water:
+		speed *= 0.55
+
+	# Dash.
+	var dash_key := Input.is_action_just_pressed("dash") or (gun.item == null and not builder.active and Input.is_action_just_pressed("aim"))
+	if controls and dash_key and dash_cd <= 0.0 and stamina >= DASH_STAMINA:
+		dash_dir = dir if dir != Vector3.ZERO else -transform.basis.z
+		dash_time = DASH_TIME
+		dash_cd = dash_cooldown()
+		stamina -= DASH_STAMINA
+		stamina_delay = 0.8
+		invuln = maxf(invuln, DASH_TIME + 0.1)
+		dash_hit.clear()
+		Fx.burst(global_position + Vector3(0, 0.3, 0), Color(0.9, 0.95, 1.0), 10, 4.0, 0.1)
+
+	knock = knock.move_toward(Vector3.ZERO, 40.0 * delta)
+	if dash_time > 0.0:
+		dash_time -= delta
+		move_vel = dash_dir * DASH_SPEED
+		if Game.stacks("swordfish") > 0:
+			_dash_strike()
+	else:
+		var accel := 70.0 if is_on_floor() else 22.0
+		if move_vel.length() > speed:  # bleed off dash speed quickly
+			accel = 120.0
+		move_vel.x = move_toward(move_vel.x, dir.x * speed, accel * delta)
+		move_vel.z = move_toward(move_vel.z, dir.z * speed, accel * delta)
+	velocity.x = move_vel.x + knock.x
+	velocity.z = move_vel.z + knock.z
+
+	if controls and Input.is_action_just_pressed("jump") and not in_water:
+		if is_on_floor():
+			velocity.y = JUMP_VELOCITY
+		elif air_jumps_left > 0:
+			air_jumps_left -= 1
+			velocity.y = JUMP_VELOCITY * 0.9
+			Fx.burst(global_position, Color(1, 1, 1), 8, 3.0, 0.08)
+
+	_step_up(delta)
+	move_and_slide()
+
+	# Keep the player on the map.
+	var flat := Vector2(global_position.x, global_position.z)
+	if flat.length() > WORLD_LIMIT:
+		flat = flat.normalized() * WORLD_LIMIT
+		global_position.x = flat.x
+		global_position.z = flat.y
+	if global_position.y < -30.0:
+		invuln = 0.0
+		take_damage(9999.0)
+
+	# Regen.
+	health = minf(health + Game.regen() * delta, Game.max_health())
+
+	# Aim / actions.
+	ray.force_raycast_update()
+	aim_target = ray.get_collider() if ray.is_colliding() else null
+	_refresh_hand(false)
+	attack_cd -= delta
+	grenade_cd -= delta
+	gun.tick(delta, controls)
+	if builder.active:
+		builder.tick(delta, controls)
+	if controls:
+		for i in WEAPONS.size():
+			if Input.is_action_just_pressed("slot_%d" % (i + 1)):
+				builder.stop()
+				_pick_weapon(WEAPONS[i])
+		if Input.is_action_just_pressed("build"):
+			builder.toggle()
+		if Input.is_action_just_pressed("grenade"):
+			_throw_grenade()
+		if gun.item or builder.active:
+			pass  # handled by gun.tick and builder.tick
+		elif weapon == "bow":
+			_bow_input(delta)
+		elif Input.is_action_pressed("attack") and attack_cd <= 0.0:
+			_swing()
+		if Input.is_action_just_pressed("interact") and not builder.active and aim_target and aim_target.has_method("interact"):
+			aim_target.interact(self)
+		if Input.is_action_just_pressed("eat"):
+			_eat()
+		if Input.is_action_just_pressed("ultimate"):
+			_shockwave()
+
+
+func _dash_strike() -> void:
+	var dmg: float = Game.SWORD_DAMAGE[Game.tool_tier("sword")] * 1.5 * Game.stacks("swordfish") * Game.damage_mult()
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if not is_instance_valid(e) or e.hp <= 0.0 or dash_hit.has(e.get_instance_id()):
+			continue
+		if e.global_position.distance_to(global_position) < e.radius + 1.6:
+			dash_hit[e.get_instance_id()] = true
+			e.take_damage(dmg, dash_dir, false)
+			Game.on_enemy_hit(e, dmg)
+			Fx.hitstop(0.03)
+
+
+func _pick_weapon(w: String) -> void:
+	if w in ["gun", "pistol"] and not Game.equip.has(w):
+		Game.say("No %s. Find or craft one with TAB." % ("rifle" if w == "gun" else "pistol"), Color(1, 0.6, 0.5))
+		return
+	_set_weapon(w)
+
+
+## Mouse wheel: next weapon you actually have. Melee is always there.
+func _cycle_weapon(step: int) -> void:
+	var i := WEAPONS.find(weapon)
+	for n in WEAPONS.size():
+		i = wrapi(i + step, 0, WEAPONS.size())
+		if WEAPONS[i] == "sword" or Game.equip.has(WEAPONS[i]):
+			_set_weapon(WEAPONS[i])
+			return
+
+
+func _throw_grenade() -> void:
+	if grenade_cd > 0.0:
+		return
+	if not Game.spend({"grenade": 1}):
+		Game.say("No grenades", Color(1, 0.6, 0.5))
+		return
+	grenade_cd = 0.7
+	Fx.sound("pin", -6.0)
+	var fwd := -cam.global_transform.basis.z
+	var g := Grenade.new()
+	g.velocity = fwd * 17.0 + Vector3(0, 3.5, 0) + Vector3(velocity.x, 0, velocity.z) * 0.5
+	get_tree().current_scene.add_child(g)
+	g.global_position = cam.global_position + fwd * 0.5
+
+
+func _set_weapon(w: String) -> void:
+	if w == weapon:
+		return
+	weapon = w
+	charge = 0.0
+	charging = false
+	_refresh_hand()
+
+
+func _bow_input(delta: float) -> void:
+	var tier := Game.tool_tier("bow")
+	if tier == 0:
+		if Input.is_action_just_pressed("attack"):
+			Game.say("You need a bow. Craft one with TAB.", Color(1, 0.6, 0.5))
+		return
+	if Input.is_action_pressed("attack") and attack_cd <= 0.0:
+		charging = true
+		charge = minf(charge + delta * Game.attack_speed_mult() / BOW_CHARGE, 1.0)
+	elif charging:
+		_fire_arrows(tier)
+		charging = false
+		charge = 0.0
+		attack_cd = 0.12
+
+
+func _fire_arrows(tier: int) -> void:
+	var dmg: float = Game.BOW_DAMAGE[tier] * (0.3 + 0.7 * charge) * Game.damage_mult() * Game.combo_damage_mult()
+	var spd := 22.0 + 38.0 * charge
+	var count := 1 + 2 * Game.stacks("multishot")
+	var fwd := -cam.global_transform.basis.z
+	var from := cam.global_position + fwd * 0.6 + cam.global_transform.basis.x * 0.15 - cam.global_transform.basis.y * 0.1
+	for i in count:
+		var spread := (i - (count - 1) * 0.5) * 0.09
+		var dir := fwd.rotated(Vector3.UP, spread)
+		var a := Arrow.new()
+		a.velocity = dir * spd
+		a.crit = randf() < Game.crit_chance() + (0.15 if charge >= 1.0 else 0.0)
+		a.damage = dmg * (2.0 if a.crit else 1.0)
+		a.pierce = Game.stacks("pierce")
+		get_tree().current_scene.add_child(a)
+		a.global_position = from
+		a.look_at(from + dir, Vector3.UP)
+	if charge >= 1.0:
+		Fx.shake(0.15)
+
+
+func dash_cooldown() -> float:
+	return DASH_COOLDOWN * pow(0.8, Game.stacks("fin")) * (1.0 - Game.mod("dash"))
+
+
+func dash_ready() -> float:
+	return clampf(1.0 - dash_cd / dash_cooldown(), 0.0, 1.0)
+
+
+func get_aim_prompt() -> String:
+	if not builder.active and aim_target and is_instance_valid(aim_target) and aim_target.has_method("get_prompt"):
+		return aim_target.get_prompt()
+	return ""
+
+
+func wave_tool() -> void:
+	var t := create_tween()
+	t.tween_property(hand, "rotation", Vector3(-1.1, 0.5, 0.3), 0.06)
+	t.tween_property(hand, "rotation", Vector3.ZERO, 0.18)
+
+
+func _swing() -> void:
+	attack_cd = SWING_TIME / Game.attack_speed_mult()
+	wave_tool()
+
+	# Cleave: hit every enemy in a cone in front of the camera.
+	var origin := cam.global_position
+	var fwd := -cam.global_transform.basis.z
+	var flat_fwd := Vector3(fwd.x, 0, fwd.z).normalized()
+	var hit_any := false
+	var any_crit := false
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if not is_instance_valid(e) or e.hp <= 0.0:
+			continue
+		var center: Vector3 = e.global_position + Vector3(0, e.height * 0.5, 0)
+		var to: Vector3 = center - origin
+		var reach: float = CLEAVE_RANGE + e.radius
+		if to.length() > reach:
+			continue
+		var flat_to := Vector3(to.x, 0, to.z)
+		if flat_to.length() > 0.6 and flat_to.normalized().dot(flat_fwd) < CLEAVE_ANGLE:
+			continue
+		var dmg: float = Game.SWORD_DAMAGE[Game.tool_tier("sword")] * Game.damage_mult() * Game.combo_damage_mult()
+		var crit := randf() < Game.crit_chance()
+		if crit:
+			dmg *= 2.0
+			any_crit = true
+		e.take_damage(dmg, flat_fwd, crit)
+		Game.on_enemy_hit(e, dmg)
+		heal(Game.lifesteal())
+		hit_any = true
+	if hit_any:
+		Fx.hitstop(0.07 if any_crit else 0.04)
+		Fx.shake(0.45 if any_crit else 0.25)
+		return
+
+	if aim_target and is_instance_valid(aim_target) and aim_target.has_method("harvest"):
+		aim_target.harvest()
+		Fx.burst(ray.get_collision_point(), Color(0.8, 0.7, 0.5), 6, 3.0, 0.08)
+
+
+func _shockwave() -> void:
+	if Game.fury < Game.FURY_MAX:
+		Game.say("Fury not ready (%d%%)" % roundi(Game.fury), Color(0.8, 0.7, 1.0))
+		return
+	Game.fury = 0.0
+	var radius := 12.0 + 3.0 * Game.stacks("storm")
+	var dmg: float = Game.SWORD_DAMAGE[Game.tool_tier("sword")] * 4.0 * Game.damage_mult() * Game.combo_damage_mult()
+	Fx.ring(global_position, radius, Color(0.75, 0.45, 1.0, 0.9))
+	Fx.ring(global_position, radius * 0.6, Color(1, 1, 1, 0.8))
+	Fx.burst(global_position + Vector3(0, 1, 0), Color(0.8, 0.5, 1.0), 50, 14.0, 0.18)
+	Fx.hitstop(0.12)
+	Fx.shake(1.0)
+	invuln = maxf(invuln, 0.6)
+	velocity.y = maxf(velocity.y, 6.0)
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if not is_instance_valid(e) or e.hp <= 0.0:
+			continue
+		var away: Vector3 = e.global_position - global_position
+		var d := away.length()
+		if d > radius:
+			continue
+		away.y = 0
+		var falloff := 1.0 - d / radius * 0.5
+		e.take_damage(dmg * falloff, away, false)
+		if is_instance_valid(e) and e.hp > 0.0 and not e.is_boss():
+			e.launch(away.normalized() * 16.0 + Vector3(0, 9.0, 0))
+	Game.say("SHOCKWAVE!", Color(0.85, 0.5, 1.0))
+
+
+func _eat() -> void:
+	# Use the food that best matches the health you're missing.
+	var missing: float = Game.max_health() - health
+	var best = null
+	var best_grid = null
+	var best_gap := INF
+	for g in Game.grids():
+		for it in g.items:
+			var amount: float = it.def().get("use", {}).get("heal", 0.0)
+			if amount > 0.0 and absf(amount - missing) < best_gap:
+				best = it
+				best_grid = g
+				best_gap = absf(amount - missing)
+	if best == null:
+		Game.say("No food", Color(1, 0.6, 0.5))
+	elif Game.use_item(best) and best.n <= 0:
+		best_grid.remove(best)
+		Game.inventory_changed.emit()
+
+
+func heal(amount: float) -> void:
+	health = minf(health + amount, Game.max_health())
+
+
+func take_damage(amount: float, from: Vector3 = Vector3.INF) -> void:
+	if dead or invuln > 0.0:
+		return
+	amount *= Game.damage_taken_mult()
+	health -= amount
+	invuln = IFRAMES
+	Fx.shake(clampf(amount / 25.0, 0.3, 1.0))
+	if from != Vector3.INF:
+		var away := global_position - from
+		away.y = 0
+		knock = away.normalized() * clampf(amount * 0.8, 6.0, 25.0)
+	if health <= 0.0:
+		health = 0.0
+		dead = true
+		Engine.time_scale = 1.0
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		died.emit()

@@ -1,0 +1,915 @@
+extends CharacterBody3D
+## Enemy types. The infected, raiders and drones are built by island-rogue-art/build_enemies.py.
+##  grunt   - infected: walks at you and hits
+##  runner  - sprinter: small, fast, lunges
+##  brute   - enforcer with a sledgehammer: big, slow, hits hard
+##  bomber  - fuel carrier: rushes you, arms a fuse and explodes (hurts other enemies too)
+##  spitter - gunner: keeps its distance and shoots
+##  wraith  - shock drone: flies straight at you, ignores terrain
+##  knight  - riot trooper: the shield blocks hits from the front; flank it, crit it, or dash behind
+##  vampire - stalker: slips behind you in a puff of smoke; its hits heal it
+##  boss    - the Titan: telegraphed slams, leaps, throws boulders
+##  colossus - armoured charger: charges in a line, stunned if it hits something
+##  lich    - the Phantom, a gunship drone: rings of fire, and a siren that calls the infected
+
+const Projectile = preload("res://scripts/projectile.gd")
+const Pickup = preload("res://scripts/pickup.gd")
+const GRAVITY := 22.0
+
+const DIR := "res://assets/enemies/"  # each model is named after its type
+const TYPES := {
+	"grunt": {"hp": 1.0, "dmg": 1.0, "speed": 1.0, "scale": 1.0, "gold": 1.0, "color": Color(0.34, 0.07, 0.06), "name": "Infected"},
+	"runner": {"hp": 0.5, "dmg": 0.6, "speed": 1.7, "scale": 0.8, "gold": 0.8, "color": Color(0.34, 0.07, 0.06), "name": "Sprinter"},
+	"brute": {"hp": 2.8, "dmg": 1.7, "speed": 0.7, "scale": 1.6, "gold": 3.0, "color": Color(0.38, 0.33, 0.28), "name": "Enforcer"},
+	"bomber": {"hp": 0.45, "dmg": 2.6, "speed": 1.45, "scale": 0.85, "gold": 1.2, "color": Color(0.75, 0.5, 0.15), "name": "Fuel Carrier"},
+	"spitter": {"hp": 0.7, "dmg": 0.8, "speed": 0.95, "scale": 1.0, "gold": 1.5, "color": Color(0.38, 0.33, 0.28), "name": "Gunner"},
+	"wraith": {"hp": 0.6, "dmg": 0.8, "speed": 1.3, "scale": 1.0, "gold": 1.3, "color": Color(1.0, 0.72, 0.3), "name": "Shock Drone"},
+	"knight": {"hp": 1.8, "dmg": 1.3, "speed": 0.85, "scale": 1.15, "gold": 2.5, "color": Color(0.38, 0.33, 0.28), "name": "Riot Trooper"},
+	"vampire": {"hp": 1.0, "dmg": 1.1, "speed": 1.1, "scale": 1.05, "gold": 2.2, "color": Color(0.22, 0.2, 0.2), "name": "Stalker"},
+	"boss": {"hp": 16.0, "dmg": 2.2, "speed": 0.9, "scale": 3.2, "gold": 15.0, "color": Color(0.34, 0.07, 0.06), "name": "TITAN"},
+	"colossus": {"hp": 18.0, "dmg": 2.0, "speed": 0.8, "scale": 3.0, "gold": 15.0, "color": Color(0.5, 0.42, 0.36), "name": "IRON COLOSSUS"},
+	"lich": {"hp": 12.0, "dmg": 1.5, "speed": 1.0, "scale": 2.6, "gold": 15.0, "color": Color(1.0, 0.72, 0.3), "name": "PHANTOM"},
+}
+
+static var FLASH_MAT: StandardMaterial3D
+static var CRIT_MAT: StandardMaterial3D
+static var ELITE_MAT: ShaderMaterial
+static var EDGE_MAT: ShaderMaterial
+static var DANGER_MAT: StandardMaterial3D
+static var BLOCK_MAT: StandardMaterial3D
+static var BAR_MAT: ShaderMaterial
+
+var target = null  # the player
+var type := "grunt"
+var elite := false
+var max_hp := 30.0
+var hp := 30.0
+var damage := 10.0
+var speed := 3.8
+var gold_drop := 2
+var radius := 0.45
+var height := 1.7
+var attack_cd := 0.0
+var shoot_cd := 2.0
+var lunge_cd := 0.0
+var slam_cd := 3.0
+var leap_cd := 6.0
+var blink_cd := 4.0
+var telegraph := 0.0
+var leaping := false
+var strafe_dir := 1.0
+var knock := Vector3.ZERO
+var burn_time := 0.0
+var burn_dps := 0.0
+var burn_tick := 0.0
+var fuse := -1.0
+var model: Node3D
+var model_scale := Vector3.ONE
+var anim := ""
+var anim_lock := 0.0
+var hp_bar: MeshInstance3D
+var hover_phase := 0.0
+var charge_time := 0.0
+var charge_wind := 0.0
+var charge_dir := Vector3.ZERO
+var charge_hit := false
+var stun := 0.0
+var summon_cd := 5.0
+var burst_cd := 2.5
+const STEER_ANGLES := [0.4, 0.8, 1.25, 1.75, 2.3]
+var steer_query: PhysicsShapeQueryParameters3D
+var steer_angle := 0.0
+var steer_side := 1.0
+var steer_hold := 0.0   # keeps going round the same side while above zero
+var steer_cd := 0.0
+var stall_time := 0.0
+var closest := 0.0
+var route := PackedVector2Array()  # planned way out of a dead end, if any
+var route_time := 0.0
+var drive := Vector3.ZERO    # own movement, eased so they don't start and stop dead
+var strike_t := 0.0          # counts down from the start of a swing to when it lands
+var strike_reach := 0.0
+var strike_drain := 0.0
+var strike_piece = null      # the wall being hit, if it's not the player
+var siege := 0.0             # above zero: something you built is in the way, so break it
+var running := false
+var pace := 0.0
+var flinch := 0.0
+var bar_time := 0.0
+var bar_trail := 1.0
+const IMPACT := 0.333        # seconds into a melee clip when the blow lands
+const BUILD_LAYER := 16
+
+
+func setup(day: int, kind: String, is_elite: bool = false) -> void:
+	type = kind
+	elite = is_elite and not kind in BOSSES
+	var t: Dictionary = TYPES[type]
+	var s: float = t["scale"] * (1.25 if elite else 1.0)
+	max_hp = (22.0 + day * 12.0) * t["hp"] * (3.0 if elite else 1.0)
+	damage = (8.0 + day * 3.0) * t["dmg"] * (1.3 if elite else 1.0)
+	speed = (3.8 + minf(day * 0.25, 2.4)) * t["speed"] * (1.15 if elite else 1.0)
+	gold_drop = maxi(1, roundi((1 + day) * t["gold"] * (4.0 if elite else 1.0)))
+	hp = max_hp
+	radius = 0.42 * s
+	height = 1.7 * s
+	strafe_dir = 1.0 if randf() < 0.5 else -1.0
+	steer_side = strafe_dir
+	shoot_cd = randf_range(1.0, 2.5)
+	blink_cd = randf_range(3.0, 6.0)
+	hover_phase = randf() * TAU
+
+
+const LootContainer = preload("res://scripts/loot_container.gd")
+const LOOT_CHANCE := 0.18
+const BOSSES := ["boss", "colossus", "lich"]
+
+
+func is_boss() -> bool:
+	return type in BOSSES
+
+
+func flying() -> bool:
+	return type == "wraith" or type == "lich"
+
+
+func display_name() -> String:
+	return TYPES[type].get("name", type.capitalize())
+
+
+## Fade the pale outline in as it gets dark; by day enemies need no help.
+static func set_darkness(k: float) -> void:
+	_init_mats()
+	EDGE_MAT.set_shader_parameter("color", Color(0.24, 0.30, 0.38) * k)
+
+
+static func _init_mats() -> void:
+	if FLASH_MAT:
+		return
+	FLASH_MAT = Models.overlay_mat(Color(1, 1, 1, 0.75), 2.0)
+	CRIT_MAT = Models.overlay_mat(Color(1, 0.85, 0.2, 0.8), 2.5)
+	ELITE_MAT = ShaderMaterial.new()
+	ELITE_MAT.shader = load("res://shaders/rim.gdshader")
+	EDGE_MAT = ELITE_MAT.duplicate()  # so dark clothes still read against a dark forest
+	EDGE_MAT.set_shader_parameter("pulse", 0.0)
+	DANGER_MAT = Models.overlay_mat(Color(1, 0.15, 0.1, 0.6), 2.5)
+	BLOCK_MAT = Models.overlay_mat(Color(0.5, 0.7, 1.0, 0.6), 2.0)
+
+
+func _ready() -> void:
+	_init_mats()
+	add_to_group("enemy")
+	if is_boss():
+		add_to_group("boss")
+	collision_layer = 4
+	floor_max_angle = deg_to_rad(52)
+	collision_mask = BUILD_LAYER if flying() else (1 | 4 | BUILD_LAYER)
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON
+	reset_physics_interpolation.call_deferred()  # once it has been put in place
+
+	var path := DIR + type + ".glb"
+	if flying():
+		model = Models.spawn(path)  # drones are built to sit mid-way up a 1.7 m frame
+		model.scale = Vector3.ONE * (height / 1.7)
+	else:
+		model = Models.spawn_sized(path, height)
+	model.rotation.y = PI  # the models face +Z; Godot's forward is -Z
+	model_scale = model.scale
+	add_child(model)
+	_base_glow()
+	_loop("idle")
+
+	if not is_boss():
+		hp_bar = MeshInstance3D.new()
+		var bar := QuadMesh.new()
+		bar.size = Vector2(1.5, 0.15) if elite else Vector2(1.1, 0.12)
+		hp_bar.mesh = bar
+		if BAR_MAT == null:
+			BAR_MAT = ShaderMaterial.new()
+			BAR_MAT.shader = load("res://shaders/hp_bar.gdshader")
+			BAR_MAT.render_priority = 10
+		hp_bar.material_override = BAR_MAT
+		hp_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		hp_bar.set_instance_shader_parameter("elite", 1.0 if elite else 0.0)
+		hp_bar.position.y = height * 0.8 if flying() else height + 0.3
+		hp_bar.visible = elite
+		add_child(hp_bar)
+
+	var col := CollisionShape3D.new()
+	var shape := CapsuleShape3D.new()
+	# A drone is wide and flat, so it gets a ball around it instead of a standing capsule.
+	shape.radius = height * 0.3 if flying() else radius
+	shape.height = maxf(0.0 if flying() else height, shape.radius * 2.0)
+	col.shape = shape
+	col.position.y = height * 0.5
+	add_child(col)
+
+
+# --- Animation -------------------------------------------------------------
+
+func _loop(name: String, spd := 1.0) -> void:
+	if anim_lock > 0.0:
+		return
+	if anim != name:
+		anim = name
+		Models.play(model, name, 1.0, 0.22)
+	Models.anim_player(model).speed_scale = spd  # keeps pace even while a clip carries on
+
+
+func _one_shot(name: String, spd := 1.0) -> void:
+	anim = name
+	anim_lock = Models.anim_length(model, name) / spd * 0.8
+	Models.anim_player(model).speed_scale = 1.0
+	Models.play(model, name, spd, 0.08)
+
+
+## Legs that match the ground covered: walk when slow, run when fast.
+func _locomotion(delta: float, on_floor: bool) -> void:
+	var real := get_real_velocity()
+	pace = lerpf(pace, Vector2(real.x, real.z).length(), minf(delta * 10.0, 1.0))
+	var n := pace / (height / 1.7)  # as if everyone were the same size
+	running = n > (2.0 if running else 2.6)
+	if leaping or (not flying() and not on_floor and velocity.y > 2.0):
+		_loop("jump")
+	elif n < 0.35:
+		_loop("idle")
+	elif running:
+		_loop("sprint", 1.0 if flying() else clampf(n / 3.9, 0.7, 1.7))
+	else:
+		_loop("walk", 1.0 if flying() else clampf(n / 1.5, 0.6, 1.8))
+
+
+## Turn towards a direction at a believable speed instead of snapping round.
+func _turn(dir: Vector3, delta: float) -> void:
+	var rate := 4.0 if is_boss() else (5.5 if type in ["brute", "knight"] else 9.0)
+	var diff := wrapf(atan2(-dir.x, -dir.z) - rotation.y, -PI, PI)
+	var step := clampf(diff * minf(delta * 12.0, 1.0), -rate * delta, rate * delta)
+	rotation.y += step
+	# Lean into turns and speed changes, and rock back when hit.
+	flinch = move_toward(flinch, 0.0, delta * 1.6)
+	var ahead := drive.dot(-global_transform.basis.z) / maxf(speed, 0.1)
+	model.rotation.x = lerpf(model.rotation.x, ahead * 0.07 - flinch, minf(delta * 14.0, 1.0))
+	model.rotation.z = lerpf(model.rotation.z, clampf(-step / delta * 0.03, -0.14, 0.14), minf(delta * 8.0, 1.0))
+
+
+# --- Melee -----------------------------------------------------------------
+
+## Start a swing. It lands a moment later, and only if you are still there.
+func _strike(clip: String, reach: float, drain := 0.0) -> void:
+	strike_t = IMPACT / 1.25
+	strike_reach = reach + 0.45
+	strike_drain = drain
+	strike_piece = null
+	_one_shot(clip, 1.25)
+
+
+func _land_strike() -> void:
+	if strike_piece != null:
+		if is_instance_valid(strike_piece):
+			strike_piece.take_damage(damage * (3.0 if is_boss() else (2.0 if type == "brute" else 1.0)))
+		strike_piece = null
+		return
+	if target == null or not is_instance_valid(target) or target.dead:
+		return
+	var to: Vector3 = target.global_position - global_position
+	var level := absf(to.y) < 2.4 if flying() else _target_level()
+	to.y = 0.0
+	if to.length() < strike_reach and level and _sees_target():
+		target.take_damage(damage, global_position)
+		hp = minf(hp + damage * strike_drain, max_hp)
+
+
+## False when something you built stands between you and this enemy.
+func _sees_target() -> bool:
+	var from := global_position + Vector3(0, minf(height * 0.6, 1.4), 0)
+	var q := PhysicsRayQueryParameters3D.create(from, target.global_position + Vector3(0, 1.0, 0), BUILD_LAYER)
+	return get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+
+
+func _piece_ahead(dir: Vector3):
+	var space := get_world_3d().direct_space_state
+	for y: float in [minf(height * 0.55, 1.2), 0.3]:
+		var from: Vector3 = global_position + Vector3(0, y, 0)
+		var r := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + dir * (radius + 1.1), BUILD_LAYER))
+		if not r.is_empty() and r["collider"].has_method("take_damage"):
+			return r["collider"]
+	return null
+
+
+func _hit_piece(p) -> void:
+	if type == "bomber":
+		if fuse < 0.0:
+			_arm_fuse()
+	elif attack_cd <= 0.0 and strike_t <= 0.0:
+		attack_cd = 1.1
+		_strike("attack-melee-left" if type == "wraith" else "attack-melee-right", 0.0)
+		strike_piece = p
+
+
+func _arm_fuse() -> void:
+	fuse = 0.6
+	Models.set_overlay(model, DANGER_MAT)
+	create_tween().tween_property(model, "scale", model_scale * 1.4, 0.6)
+
+
+# --- Behaviour -------------------------------------------------------------
+
+func _physics_process(delta: float) -> void:
+	var on_floor := is_on_floor()
+	if not flying() and not on_floor:
+		velocity.y -= GRAVITY * delta
+	stun -= delta
+	attack_cd -= delta
+	anim_lock -= delta
+	_tick_burn(delta)
+	if hp <= 0.0:
+		return
+	if fuse >= 0.0:
+		_tick_fuse(delta)
+		if fuse < 0.0:
+			return
+	shoot_cd -= delta
+	lunge_cd -= delta
+	slam_cd -= delta
+	leap_cd -= delta
+	blink_cd -= delta
+	siege -= delta
+	if strike_t > 0.0:
+		strike_t -= delta
+		if strike_t <= 0.0 and stun <= 0.0:
+			_land_strike()
+	if hp_bar and hp_bar.visible:
+		bar_time -= delta
+		bar_trail = move_toward(maxf(bar_trail, hp / max_hp), hp / max_hp, delta * 0.7)
+		hp_bar.set_instance_shader_parameter("trail", bar_trail)
+		hp_bar.set_instance_shader_parameter("fade", 1.0 if elite else clampf(bar_time, 0.0, 1.0))
+		hp_bar.visible = elite or bar_time > 0.0
+
+	var alive_target: bool = target != null and is_instance_valid(target) and not target.dead
+	var to := Vector3.ZERO
+	var dist := INF
+	if alive_target:
+		to = target.global_position - global_position
+		to.y = 0
+		dist = to.length()
+	var dir := to.normalized() if dist > 0.01 and dist != INF else Vector3.ZERO
+	var move := Vector3.ZERO
+
+	if stun > 0.0:
+		alive_target = false  # stunned: stand still
+		_loop("idle")
+	if alive_target:
+		match type:
+			"colossus":
+				move = _colossus_move(dir, dist, on_floor)
+			"lich":
+				move = _lich_move(dir, dist, delta)
+			"spitter":
+				move = _spitter_move(dir, dist)
+			"boss":
+				move = _boss_move(dir, dist, on_floor)
+			"bomber":
+				if dist < 2.6 and fuse < 0.0:
+					_arm_fuse()
+				move = dir * speed * (0.4 if fuse >= 0.0 else 1.0)
+			"wraith":
+				move = _wraith_move(dir, dist, delta)
+			"vampire":
+				move = _vampire_move(dir, dist)
+			_:
+				move = _melee_move(dir, dist, on_floor)
+
+	if alive_target and dir != Vector3.ZERO and not leaping and charge_time <= 0.0 and charge_wind <= 0.0 and telegraph <= 0.0:
+		if dist < radius + 3.0 and siege < 0.5 and not _sees_target():
+			siege = 2.0
+		if siege > 0.0 or flying():
+			var piece = _piece_ahead(dir)
+			if piece:
+				_hit_piece(piece)
+				move = Vector3.ZERO
+	if move != Vector3.ZERO and not flying() and not leaping and charge_time <= 0.0:
+		move = _steer(move, dist, delta)  # a Colossus mid-charge is meant to crash into things
+	knock = knock.move_toward(Vector3.ZERO, 30.0 * delta)
+	if not leaping:
+		if strike_t > 0.0:
+			move *= 0.35  # plant the feet to swing
+		drive = move if charge_time > 0.0 else drive.move_toward(move, speed * (3.0 if is_boss() else 5.0) * delta)
+		velocity.x = drive.x + knock.x
+		velocity.z = drive.z + knock.z
+	if not leaping and charge_time <= 0.0 and stun <= 0.0 and dir != Vector3.ZERO:
+		var face := dir
+		if drive.length() > 0.8 and dist > 5.0 and not flying() and not type in ["knight", "spitter"]:
+			face = drive.normalized()  # look where you're going, not through the trees at the player
+		_turn(face, delta)
+	if not flying() and charge_time <= 0.0 and on_floor and is_on_wall() and move != Vector3.ZERO and velocity.y <= 0.0 and (stall_time > 0.7 or _can_hop(move)):
+		velocity.y = 7.0
+
+	move_and_slide()
+
+	_locomotion(delta, on_floor)
+
+	if leaping and is_on_floor() and velocity.y <= 0.0:
+		leaping = false
+		_slam(7.5, 1.0)
+
+	if global_position.y < -30.0:
+		queue_free()
+
+
+## Only hop up things low enough to land on, not against walls and trunks.
+func _can_hop(move: Vector3) -> bool:
+	var ball := SphereShape3D.new()
+	ball.radius = radius * 0.6
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = ball
+	q.collision_mask = 1 | BUILD_LAYER
+	q.transform.origin = global_position + Vector3(0, 1.0 + ball.radius, 0)
+	q.motion = move.normalized() * (radius + 0.5)
+	return get_world_3d().direct_space_state.cast_motion(q)[0] > 0.98
+
+
+## Turn `move` towards the clearest way around trees, rocks and camps.
+func _steer(move: Vector3, dist: float, delta: float) -> Vector3:
+	steer_hold -= delta
+	var to: Vector3 = target.global_position - global_position
+	var chasing := move.x * to.x + move.z * to.z > 0.0
+	if not chasing:
+		route = PackedVector2Array()
+	elif not route.is_empty():
+		return _follow_route(delta) * move.length()
+
+	if chasing and strike_t <= 0.0 and pace < speed * 0.25 and drive.length() > speed * 0.6:
+		steer_hold = maxf(steer_hold, 0.3)  # pushing against something the look-ahead missed
+
+	# Blocked and getting no closer: a dead end, so plan a proper way round.
+	if dist < closest - 0.5 or steer_hold <= 0.0 or not chasing:
+		closest = dist
+		stall_time = 0.0
+	stall_time += delta
+	if stall_time > 1.2 and siege <= 0.0:
+		var found = get_tree().current_scene.island.find_route(global_position, target.global_position, radius)
+		if found != null:  # null: another enemy is planning this frame
+			route = found
+			route_time = 6.0
+			stall_time = 0.0
+			closest = dist
+			var goal := Vector2(target.global_position.x, target.global_position.z)
+			if dist < 21.0 and (route.is_empty() or route[-1].distance_to(goal) > 1.5 + radius) \
+					and not get_tree().get_nodes_in_group("building").is_empty():
+				siege = 7.0  # no way in: go through the wall
+				route = PackedVector2Array()
+
+	steer_cd -= delta
+	if steer_cd <= 0.0:
+		steer_cd = randf_range(0.10, 0.15)
+		steer_angle = _clear_angle(move.normalized(), clampf(dist - radius - 0.4, 0.6, 1.8 + radius * 1.6))
+	return move.rotated(Vector3.UP, steer_angle)
+
+
+func _follow_route(delta: float) -> Vector3:
+	var here := Vector2(global_position.x, global_position.z)
+	route_time -= delta
+	steer_cd -= delta
+	if steer_cd <= 0.0:
+		steer_cd = randf_range(0.10, 0.15)
+		# Cut corners: make for the furthest point with nothing in between.
+		for i in range(mini(route.size() - 1, 6), 0, -1):
+			var way := route[i] - here
+			if _clearance(Vector3(way.x, 0, way.y).normalized(), way.length()) > 0.98:
+				route = route.slice(i)
+				break
+		var to: Vector3 = target.global_position - global_position
+		to.y = 0.0
+		if to.length() < 9.0 and _clearance(to.normalized(), maxf(to.length() - radius - 0.4, 0.1)) > 0.98:
+			route_time = 0.0  # nothing in the way any more
+	while not route.is_empty() and here.distance_to(route[0]) < 0.6:
+		route.remove_at(0)
+	# Finished, given up on, or left behind by a leap or a charge.
+	if route.is_empty() or route_time <= 0.0 or here.distance_to(route[0]) > 5.0:
+		route = PackedVector2Array()
+		steer_cd = 0.0
+		return target.global_position.direction_to(global_position) * Vector3(-1, 0, -1)
+	var d := (route[0] - here).normalized()
+	return Vector3(d.x, 0, d.y)
+
+
+func _clear_angle(dir: Vector3, look: float) -> float:
+	if _clearance(dir, look) > 0.98:
+		return 0.0
+	# Blocked. Fan out, and once a side is chosen stick with it rather than dithering.
+	var best := 0.0
+	var best_score := -1.0
+	for side: float in [steer_side, -steer_side]:
+		for a: float in STEER_ANGLES:
+			var free := _clearance(dir.rotated(Vector3.UP, a * side), look)
+			var score := free - a * 0.12 - (0.35 if side != steer_side and steer_hold > 0.0 else 0.0)
+			if score > best_score:
+				best_score = score
+				best = a * side
+			if free > 0.98:
+				break
+	if best != 0.0:
+		if signf(best) != steer_side:
+			steer_side = signf(best)
+		steer_hold = maxf(steer_hold, 1.0)
+	return best
+
+
+## How much of the next `look` metres this body could walk, 0 to 1. The ground itself doesn't count.
+func _clearance(dir: Vector3, look: float) -> float:
+	if steer_query == null:
+		var ball := SphereShape3D.new()
+		ball.radius = radius * 0.92
+		steer_query = PhysicsShapeQueryParameters3D.new()
+		steer_query.shape = ball
+		steer_query.exclude = [get_tree().get_first_node_in_group("terrain").get_rid()]
+	steer_query.collision_mask = 1 if siege > 0.0 else (1 | BUILD_LAYER)
+	steer_query.transform.origin = global_position + Vector3(0, radius * 0.92 + 0.3, 0)
+	steer_query.motion = dir * look
+	return get_world_3d().direct_space_state.cast_motion(steer_query)[0]
+
+
+func _melee_move(dir: Vector3, dist: float, on_floor: bool) -> Vector3:
+	var reach := radius + 1.3
+	if type == "runner" and on_floor and lunge_cd <= 0.0 and dist < 6.0 and dist > 2.5:
+		lunge_cd = 2.5
+		velocity.y = 5.0
+		knock = dir * 14.0
+	if dist < reach and attack_cd <= 0.0 and _target_level():
+		attack_cd = 1.1
+		_strike("attack-melee-right", reach)
+	return dir * speed if dist > reach * 0.8 else Vector3.ZERO
+
+
+func _wraith_move(dir: Vector3, dist: float, delta: float) -> Vector3:
+	# Fly toward the player's chest, bobbing, ignoring terrain.
+	hover_phase += delta * 3.0
+	var goal_y: float = target.global_position.y + 0.6 + sin(hover_phase) * 0.4
+	var scene := get_tree().current_scene
+	if scene and "island" in scene and scene.island:
+		goal_y = maxf(goal_y, scene.island.height_at(global_position.x, global_position.z) + 0.6)
+	velocity.y = (goal_y - global_position.y) * 3.0
+	var reach := radius + 1.2
+	if dist < reach and attack_cd <= 0.0 and absf(target.global_position.y + 0.9 - global_position.y - height * 0.5) < 2.0:
+		attack_cd = 1.0
+		_strike("attack-melee-left", reach)
+	return dir * speed if dist > reach * 0.7 else Vector3.ZERO
+
+
+func _vampire_move(dir: Vector3, dist: float) -> Vector3:
+	if blink_cd <= 0.0 and dist > 5.0 and dist < 30.0:
+		blink_cd = randf_range(4.5, 6.5)
+		var behind: Vector3 = target.global_position + target.global_transform.basis.z * 2.5
+		var scene := get_tree().current_scene
+		if scene and "island" in scene and scene.island:
+			var h: float = scene.island.height_at(behind.x, behind.z)
+			if h > 0.0 and scene.island.has_room(behind.x, behind.z, radius):
+				Fx.burst(global_position + Vector3(0, height * 0.5, 0), Color(0.3, 0.29, 0.28), 22, 4.0, 0.22)
+				global_position = Vector3(behind.x, h + 0.3, behind.z)
+				Fx.burst(global_position + Vector3(0, height * 0.5, 0), Color(0.3, 0.29, 0.28), 22, 4.0, 0.22)
+				reset_physics_interpolation()
+				drive = Vector3.ZERO
+				rotation.y = target.rotation.y
+				attack_cd = 0.45  # brief window to react
+				return Vector3.ZERO
+	var reach := radius + 1.3
+	if dist < reach and attack_cd <= 0.0 and _target_level():
+		attack_cd = 1.0
+		_strike("attack-melee-right", reach, 0.5)  # drains health
+	return dir * speed if dist > reach * 0.8 else Vector3.ZERO
+
+
+func _colossus_move(dir: Vector3, dist: float, on_floor: bool) -> Vector3:
+	var delta := get_physics_process_delta_time()
+	# Wind-up, then a straight-line charge. Hitting a wall stuns it.
+	if charge_wind > 0.0:
+		charge_wind -= delta
+		if charge_wind <= 0.0:
+			_base_glow()
+			charge_time = 1.3
+			charge_hit = false
+			Fx.shake(0.4)
+		return Vector3.ZERO
+	if charge_time > 0.0:
+		charge_time -= delta
+		_loop("sprint", 1.6)
+		if not charge_hit and dist < radius + 1.4:
+			charge_hit = true
+			target.take_damage(damage * 1.5, global_position)
+			Fx.hitstop(0.08)
+		if charge_time < 1.1 and is_on_wall():
+			charge_time = 0.0
+			stun = 2.0
+			_slam(4.0, 0.5)
+			Game.say("The Colossus is STUNNED — hit it!", Color(0.7, 0.85, 1.0))
+		if charge_time > 0.0:
+			look_at(global_position + charge_dir, Vector3.UP)
+			return charge_dir * 20.0
+		return Vector3.ZERO
+	if telegraph > 0.0:
+		telegraph -= delta
+		if telegraph <= 0.0:
+			_base_glow()
+			model.scale = model_scale
+			_one_shot("attack-melee-right", 2.0)
+			_slam(6.0, 1.0)
+		return Vector3.ZERO
+	if dist < 5.5 and slam_cd <= 0.0:
+		slam_cd = 3.0
+		telegraph = 0.7
+		Models.set_overlay(model, DANGER_MAT)
+		Fx.ring(global_position, 6.0, Color(1, 0.2, 0.1, 0.5))
+		return Vector3.ZERO
+	if dist > 7.0 and dist < 30.0 and leap_cd <= 0.0 and on_floor:
+		leap_cd = 5.0
+		charge_wind = 0.7
+		charge_dir = dir
+		Models.set_overlay(model, DANGER_MAT)
+		Game.say("The Colossus lowers its head...", Color(1, 0.5, 0.4))
+		return Vector3.ZERO
+	return dir * speed if dist > radius + 1.5 else Vector3.ZERO
+
+
+func _lich_move(dir: Vector3, dist: float, delta: float) -> Vector3:
+	hover_phase += delta * 1.5
+	var goal_y: float = target.global_position.y + 2.0 + sin(hover_phase) * 0.6
+	var scene := get_tree().current_scene
+	if scene and "island" in scene and scene.island:
+		goal_y = maxf(goal_y, scene.island.height_at(global_position.x, global_position.z) + 1.0)
+	velocity.y = (goal_y - global_position.y) * 2.0
+	summon_cd -= delta
+	burst_cd -= delta
+	if summon_cd <= 0.0 and scene:
+		summon_cd = 9.0
+		Game.say("The Phantom's siren calls the infected!", Color(1, 0.6, 0.4))
+		for i in 4:
+			var ang := i * TAU / 4.0
+			var p := global_position + Vector3(cos(ang) * 4.0, 0, sin(ang) * 4.0)
+			p.y = scene.island.height_at(p.x, p.z)
+			if p.y > 0.2:
+				Fx.burst(p + Vector3(0, 0.5, 0), Color(0.36, 0.3, 0.22), 12, 5.0, 0.1)
+				scene._spawn_at("runner", p)
+	if burst_cd <= 0.0:
+		burst_cd = 3.0
+		_one_shot("holding-both-shoot", 1.5)
+		var from := global_position + Vector3(0, height * 0.5, 0)
+		var drop: float = (target.global_position.y + 1.0 - from.y) / maxf(dist, 1.0)
+		var n := 10
+		for i in n:
+			var ang := i * TAU / n + hover_phase
+			var d := Vector3(cos(ang), drop, sin(ang)).normalized()
+			_bolt(from, d * 11.0, damage * 0.6, Color(1.0, 0.5, 0.2))
+		var aim: Vector3 = (target.global_position + Vector3(0, 1.0, 0) - from).normalized()
+		for k in [-0.12, 0.0, 0.12]:
+			_bolt(from, aim.rotated(Vector3.UP, k) * 16.0, damage * 0.8, Color(1.0, 0.75, 0.4))
+	# Keep a mid-range distance and circle the player.
+	if dist > 16.0:
+		return dir * speed
+	if dist < 9.0:
+		return -dir * speed
+	return dir.cross(Vector3.UP) * strafe_dir * speed
+
+
+func _bolt(from: Vector3, vel: Vector3, dmg: float, color: Color) -> void:
+	var p := Projectile.new()
+	p.velocity = vel
+	p.damage = dmg
+	p.target = target
+	p.color = color
+	p.life = 3.5
+	get_tree().current_scene.add_child(p)
+	p.global_position = from
+
+
+func _spitter_move(dir: Vector3, dist: float) -> Vector3:
+	if shoot_cd <= 0.0 and dist < 28.0:
+		shoot_cd = randf_range(2.0, 2.8)
+		var from := global_position + Vector3(0, height * 0.65, 0) - global_transform.basis.z * (radius + 0.3)
+		var aim: Vector3 = target.global_position + Vector3(0, 1.0, 0) + target.velocity * 0.25
+		var p := Projectile.new()
+		p.velocity = (aim - from).normalized() * 17.0
+		p.damage = damage
+		p.target = target
+		p.color = Color(1.0, 0.62, 0.25)
+		get_tree().current_scene.add_child(p)
+		p.global_position = from
+		_one_shot("holding-right-shoot", 1.5)
+	if dist > 15.0:
+		return dir * speed
+	if dist < 9.0:
+		return -dir * speed
+	return dir.cross(Vector3.UP) * strafe_dir * speed * 0.6
+
+
+func _boss_move(dir: Vector3, dist: float, on_floor: bool) -> Vector3:
+	if leaping:
+		return Vector3.ZERO
+	if telegraph > 0.0:
+		telegraph -= get_physics_process_delta_time()
+		if telegraph <= 0.0:
+			_base_glow()
+			model.scale = model_scale
+			_one_shot("attack-kick-right", 2.0)
+			_slam(7.0, 1.0)
+		return Vector3.ZERO
+	if dist < 6.5 and slam_cd <= 0.0:
+		slam_cd = 3.5
+		telegraph = 0.75
+		Models.set_overlay(model, DANGER_MAT)
+		create_tween().tween_property(model, "scale", model_scale * Vector3(1.15, 0.85, 1.15), 0.7)
+		Fx.ring(global_position, 7.0, Color(1, 0.2, 0.1, 0.5))
+		return Vector3.ZERO
+	if dist > 18.0 and leap_cd <= 0.0 and on_floor:
+		leap_cd = 7.0
+		leaping = true
+		var air := 1.3
+		velocity = dir * (dist - 3.0) / air
+		velocity.y = GRAVITY * air * 0.5
+		Game.say("The Titan leaps!", Color(1, 0.4, 0.3))
+		return Vector3.ZERO
+	if shoot_cd <= 0.0 and dist > 8.0 and dist < 32.0:
+		shoot_cd = 3.0
+		_one_shot("holding-both-shoot", 1.5)
+		var from := global_position + Vector3(0, height + 0.5, 0)
+		var aim: Vector3 = target.global_position + target.velocity * 0.8
+		var flight := 1.0
+		var p := Projectile.new()
+		p.velocity = (aim - from) / flight + Vector3(0, 0.5 * Projectile.LOB_GRAVITY * flight, 0)
+		p.gravity = Projectile.LOB_GRAVITY
+		p.damage = damage * 0.8
+		p.target = target
+		p.radius = 0.7
+		p.color = Color(0.45, 0.4, 0.35)
+		p.splash = 3.0
+		get_tree().current_scene.add_child(p)
+		p.global_position = from
+	return dir * speed if dist > radius + 1.5 else Vector3.ZERO
+
+
+func _slam(range_: float, dmg_mult: float) -> void:
+	_smash_pieces(range_ * 0.7, damage * dmg_mult * 2.0)
+	Fx.ring(global_position, range_, Color(1, 0.85, 0.6, 0.8))
+	Fx.burst(global_position + Vector3(0, 0.3, 0), Color(0.6, 0.5, 0.4), 30, 10.0, 0.3)
+	Fx.shake(0.9)
+	if target and is_instance_valid(target) and not target.dead:
+		var d: float = target.global_position.distance_to(global_position)
+		if d < range_ and target.is_on_floor():
+			target.take_damage(damage * dmg_mult, global_position)
+
+
+func _smash_pieces(range_: float, dmg: float) -> void:
+	for p in get_tree().get_nodes_in_group("building"):
+		if p.global_position.distance_to(global_position) < range_ + 1.2:
+			p.take_damage(dmg)
+
+
+func _target_level() -> bool:
+	return absf(target.global_position.y - global_position.y) < height + 1.0
+
+
+func _tick_fuse(delta: float) -> void:
+	fuse -= delta
+	if fuse < 0.0:
+		explode(4.5, damage)
+		hp = 0.0
+		queue_free()
+
+
+## Blast that hurts the player and other enemies alike.
+func explode(radius_: float, dmg: float) -> void:
+	var center := global_position + Vector3(0, height * 0.5, 0)
+	Fx.ring(global_position, radius_, Color(1, 0.55, 0.1, 0.9))
+	Fx.burst(center, Color(1, 0.6, 0.1), 30, 11.0, 0.2)
+	Fx.burst(center, Color(0.2, 0.2, 0.2), 16, 6.0, 0.3)
+	Fx.shake(0.8)
+	_smash_pieces(radius_, dmg * 2.0)
+	if target and is_instance_valid(target) and not target.dead:
+		if target.global_position.distance_to(global_position) < radius_:
+			target.take_damage(dmg, global_position)
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e != self and is_instance_valid(e) and e.hp > 0.0 and e.global_position.distance_to(global_position) < radius_:
+			e.take_damage(dmg * 0.8, e.global_position - global_position, true)
+
+
+func ignite(dps: float, duration: float) -> void:
+	burn_dps = maxf(burn_dps, dps)
+	burn_time = maxf(burn_time, duration)
+
+
+func _tick_burn(delta: float) -> void:
+	if burn_time <= 0.0 or hp <= 0.0:
+		return
+	burn_time -= delta
+	burn_tick -= delta
+	if burn_tick <= 0.0:
+		burn_tick = 0.5
+		var head := global_position + Vector3(0, height * 0.6, 0)
+		Fx.burst(head, Color(1, 0.45, 0.1), 5, 3.0, 0.1)
+		take_damage(burn_dps * 0.5, Vector3.ZERO, false, true)
+	if burn_time <= 0.0:
+		burn_dps = 0.0
+
+
+## Knock the enemy into the air (shockwave).
+func launch(push: Vector3) -> void:
+	velocity.y = push.y
+	knock = Vector3(push.x, 0, push.z)
+
+
+func _base_glow() -> void:
+	Models.set_overlay(model, ELITE_MAT if elite else EDGE_MAT)
+
+
+func take_damage(amount: float, push: Vector3, crit: bool = false, is_burn: bool = false) -> void:
+	if hp <= 0.0:
+		return
+	# Riot shield: blocks most damage from the front unless it's a crit.
+	var blocked := false
+	if type == "knight" and not crit and not is_burn and push.length() > 0.01:
+		var facing := -global_transform.basis.z
+		var incoming := Vector3(push.x, 0, push.z).normalized()
+		if incoming.dot(facing) < -0.3:
+			amount *= 0.2
+			blocked = true
+	if stun > 0.0:
+		amount *= 1.5
+	hp -= amount
+	push.y = 0
+	if push.length() > 0.01:
+		var push_force := 8.0
+		match type:
+			"brute", "knight": push_force = 3.5
+			"boss", "colossus", "lich": push_force = 0.6
+			"runner", "wraith": push_force = 12.0
+		if elite:
+			push_force *= 0.5
+		knock = push.normalized() * push_force
+		flinch = minf(flinch + push_force * 0.035, 0.32)
+	if telegraph <= 0.0 and charge_wind <= 0.0 and fuse < 0.0 and not is_burn:
+		Models.set_overlay(model, BLOCK_MAT if blocked else (CRIT_MAT if crit else FLASH_MAT))
+		get_tree().create_timer(0.08).timeout.connect(_end_flash)
+	if hp_bar:
+		hp_bar.visible = true
+		bar_time = 6.0
+		hp_bar.set_instance_shader_parameter("fill", clampf(hp / max_hp, 0.0, 1.0))
+	var head := global_position + Vector3(0, height + 0.4, 0)
+	var num_color := Color.WHITE
+	if blocked:
+		num_color = Color(0.55, 0.7, 1.0)
+	elif crit:
+		num_color = Color(1, 0.85, 0.2)
+	elif is_burn:
+		num_color = Color(1, 0.5, 0.15)
+	Fx.damage_number(head, amount, num_color, crit)
+	if blocked:
+		Fx.burst(global_position + Vector3(0, height * 0.6, 0) - global_transform.basis.z * 0.5, Color(0.7, 0.85, 1.0), 8, 5.0, 0.07)
+	elif not is_burn:
+		Fx.burst(global_position + Vector3(0, height * 0.5, 0), TYPES[type]["color"], 6, 4.0, 0.1)
+	if hp <= 0.0:
+		_die()
+
+
+func _die() -> void:
+	var center := global_position + Vector3(0, height * 0.5, 0)
+	Fx.burst(center, TYPES[type]["color"], 40 if is_boss() else 18, 12.0 if is_boss() else 7.0, 0.35 if is_boss() else 0.16)
+	var gold := roundi(randi_range(gold_drop, gold_drop + 2) * Game.gold_mult() * Game.combo_gold_mult())
+	var health := 0
+	if elite or is_boss():
+		health = 30
+	elif randf() < 0.1:
+		health = 8
+	var world := get_tree().current_scene if get_tree().current_scene else get_parent()
+	Pickup.drop(world, center, gold, health)
+	if is_boss():
+		LootContainer.spawn_bag(world, center, "%s's hoard" % display_name(), "boss")
+	elif elite:
+		LootContainer.spawn_bag(world, center, "Elite's pack", "elite")
+	elif randf() < LOOT_CHANCE:
+		LootContainer.spawn_bag(world, center, "Loot bag", "bag")
+	if elite:
+		Game.say("Elite slain!", Color(1, 0.85, 0.3))
+	if type == "bomber":
+		explode(3.0, damage * 0.6)  # popping a bomber still blows up, but weaker
+	Game.on_enemy_killed(self, center)
+	_leave_corpse(world)
+	queue_free()
+
+
+func _leave_corpse(world: Node) -> void:
+	if type == "bomber":
+		return
+	var xf := model.global_transform
+	remove_child(model)
+	world.add_child(model)
+	model.global_transform = xf
+	Models.set_overlay(model, null)
+	Models.play(model, "die", 1.4, 0.05)
+	var t := model.create_tween()
+	t.tween_interval(1.0)
+	t.tween_property(model, "scale", model.scale * 0.01, 0.35)
+	t.tween_callback(model.queue_free)
+
+
+func _end_flash() -> void:
+	if is_instance_valid(self) and telegraph <= 0.0 and charge_wind <= 0.0 and fuse < 0.0 and hp > 0.0:
+		_base_glow()
