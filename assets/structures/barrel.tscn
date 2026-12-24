@@ -1,9 +1,9 @@
-[gd_scene format=3]
+[gd_scene format=3 uid="uid://cuahn53xd4pr0"]
 
 [sub_resource type="StandardMaterial3D" id="m1"]
+cull_mode = 2
 albedo_color = Color(0.4, 0.31, 0.21, 1)
 roughness = 0.9
-cull_mode = 2
 
 [sub_resource type="CylinderMesh" id="s1"]
 material = SubResource("m1")
@@ -15,7 +15,6 @@ cap_top = false
 
 [sub_resource type="StandardMaterial3D" id="m2"]
 albedo_color = Color(0.1, 0.08, 0.06, 1)
-roughness = 1.0
 
 [sub_resource type="CylinderMesh" id="s2"]
 material = SubResource("m2")
@@ -69,28 +68,28 @@ bottom_radius = 0.36
 height = 0.02
 radial_segments = 14
 
-[node name="barrel" type="Node3D"]
+[node name="barrel" type="Node3D" unique_id=428246227]
 
-[node name="staves" type="MeshInstance3D" parent="."]
+[node name="staves" type="MeshInstance3D" parent="." unique_id=357506490]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.475, 0)
 mesh = SubResource("s1")
 
-[node name="inside" type="MeshInstance3D" parent="."]
+[node name="inside" type="MeshInstance3D" parent="." unique_id=145949787]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0)
 mesh = SubResource("s2")
 
-[node name="rim" type="MeshInstance3D" parent="."]
+[node name="rim" type="MeshInstance3D" parent="." unique_id=64702774]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.95, 0)
 mesh = SubResource("s3")
 
-[node name="hoop_a" type="MeshInstance3D" parent="."]
+[node name="hoop_a" type="MeshInstance3D" parent="." unique_id=744718858]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.22, 0)
 mesh = SubResource("s4")
 
-[node name="hoop_b" type="MeshInstance3D" parent="."]
+[node name="hoop_b" type="MeshInstance3D" parent="." unique_id=989486028]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.72, 0)
 mesh = SubResource("s5")
 
-[node name="water" type="MeshInstance3D" parent="."]
+[node name="water" type="MeshInstance3D" parent="." unique_id=761785913]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.86, 0)
 mesh = SubResource("s6")

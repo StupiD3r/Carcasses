@@ -1,4 +1,4 @@
-[gd_scene format=3]
+[gd_scene format=3 uid="uid://dpw4r83ai5atw"]
 
 [sub_resource type="StandardMaterial3D" id="m1"]
 albedo_color = Color(0.3, 0.48, 0.56, 1)
@@ -44,20 +44,20 @@ bottom_radius = 0.0495
 height = 0.07
 radial_segments = 14
 
-[node name="water" type="Node3D"]
+[node name="water" type="Node3D" unique_id=175093640]
 
-[node name="bottle" type="MeshInstance3D" parent="."]
+[node name="bottle" type="MeshInstance3D" parent="." unique_id=718334134]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.085, 0)
 mesh = SubResource("s1")
 
-[node name="shoulder" type="MeshInstance3D" parent="."]
+[node name="shoulder" type="MeshInstance3D" parent="." unique_id=1377709334]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.19, 0)
 mesh = SubResource("s2")
 
-[node name="cap" type="MeshInstance3D" parent="."]
+[node name="cap" type="MeshInstance3D" parent="." unique_id=232122703]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.225, 0)
 mesh = SubResource("s3")
 
-[node name="label" type="MeshInstance3D" parent="."]
+[node name="label" type="MeshInstance3D" parent="." unique_id=585333800]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.095, 0)
 mesh = SubResource("s4")

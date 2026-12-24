@@ -1,4 +1,4 @@
-[gd_scene format=3]
+[gd_scene format=3 uid="uid://b3p3fx67dv2sm"]
 
 [sub_resource type="StandardMaterial3D" id="m1"]
 albedo_color = Color(0.38, 0.27, 0.17, 1)
@@ -52,24 +52,24 @@ height = 0.028
 radial_segments = 8
 rings = 5
 
-[node name="stew" type="Node3D"]
+[node name="stew" type="Node3D" unique_id=1194528199]
 
-[node name="bowl" type="MeshInstance3D" parent="."]
+[node name="bowl" type="MeshInstance3D" parent="." unique_id=207084991]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.0375, 0)
 mesh = SubResource("s1")
 
-[node name="broth" type="MeshInstance3D" parent="."]
+[node name="broth" type="MeshInstance3D" parent="." unique_id=989148196]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.077, 0)
 mesh = SubResource("s2")
 
-[node name="fish" type="MeshInstance3D" parent="."]
+[node name="fish" type="MeshInstance3D" parent="." unique_id=44878337]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.02, 0.084, 0.01)
 mesh = SubResource("s3")
 
-[node name="berry_a" type="MeshInstance3D" parent="."]
+[node name="berry_a" type="MeshInstance3D" parent="." unique_id=402375939]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.04, 0.084, 0.02)
 mesh = SubResource("s4")
 
-[node name="berry_b" type="MeshInstance3D" parent="."]
+[node name="berry_b" type="MeshInstance3D" parent="." unique_id=1803132708]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.025, 0.084, -0.04)
 mesh = SubResource("s5")
