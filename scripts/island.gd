@@ -1,5 +1,6 @@
 extends Node3D
-## Procedural island: rolling meadow and forest, sea, tall grass, camps and scattered props.
+## One chunk of the map: rolling meadow and forest, shore, tall grass, camps and scattered props.
+## Everything in here is measured from the chunk's own middle. The world decides when it's built.
 
 const ResourceNode = preload("res://scripts/resource_node.gd")
 const Bush = preload("res://scripts/bush.gd")
@@ -25,46 +26,112 @@ const CAMPS := 3
 const CAMP_CLEAR := 10.0     # trees and rocks stay this far from a camp
 const TUFTS_PER_M2 := 2.4
 const GRASS_CHUNK := 16.0
+const LINK_UID := 10000      # numbers for props on the strips between chunks start here
+const FAR_STEP := 5.5        # ground detail when seen from another chunk
 
-var noise := FastNoiseLite.new()
-var coast := FastNoiseLite.new()
-var detail := FastNoiseLite.new()
-var patches := FastNoiseLite.new()
+var world: Node3D
+var cell := Vector2i.ZERO
 var rng := RandomNumberGenerator.new()
 var heights := PackedFloat32Array()
 var grid_n := 0
 var camps: Array[Vector3] = []
 var camp_turns: Array[float] = []  # which way each one faces
-var start := Vector3.ZERO    # where the player appears
+var start := Vector3.INF     # where the player appears, in the middle chunk
+var tree_spots := []         # [place, turn]
+var planned := false
+
+var content: Node3D          # all there is on it; taken out of the game while you're elsewhere
+var props: Node3D
+var floor_shape: CollisionShape3D
+var far_look: Node3D         # what other chunks see
+var built := false
+var active := false          # in the game right now
+var has_far := false
+var stale := false           # graphics settings changed while away
+var stowed: Array[Node] = [] # infected put away with it
+var left_at := 0.0           # the world's clock then
+var loose: Array[Node] = []  # props still waiting to go back in
 
 
-func generate(seed_value: int) -> void:
-	rng.seed = seed_value
-	noise.seed = seed_value
-	noise.frequency = 0.011
-	noise.fractal_octaves = 4
-	coast.seed = seed_value + 1
-	coast.frequency = 0.006
-	detail.seed = seed_value + 2
-	detail.frequency = 0.06
-	patches.seed = seed_value + 3
-	patches.frequency = 0.022
-	patches.fractal_octaves = 3
-	start = spawn_point()
-	_build_terrain()
-	_build_water()
-	_scatter()
-	_grow_grass()
-	_apply_graphics()
-	Settings.graphics_changed.connect(_apply_graphics)
-	# Anything solid that comes or goes changes the ways round.
-	get_node("Props").child_exiting_tree.connect(_solid_changed)
-	get_parent().child_entered_tree.connect(_solid_changed)
-	get_parent().child_exiting_tree.connect(_solid_changed)
+## Work out where the camps and trees go. Outlying chunks do it early, for their outlines.
+func _plan() -> void:
+	if planned:
+		return
+	planned = true
+	_find_camps()
+	if cell != Vector2i.ZERO:
+		await _pick_trees()
+
+
+## Make the real thing, hidden until it's finished.
+func build() -> void:
+	await _plan()
+	content = Node3D.new()
+	content.visible = false
+	add_child(content)
+	await _build_terrain()
+	await _scatter()
+	await _dress_links()
+	await _grow_grass()
+	apply_graphics()
+	props.child_exiting_tree.connect(world._solid_changed)
+	built = true
+
+
+## Bring it into the game, a few things at a time.
+func wake() -> void:
+	if content.get_parent() == null:
+		loose = props.get_children()
+		for c in loose:
+			props.remove_child(c)
+			if c.is_in_group("bush"):
+				c.pass_time(world.clock - left_at)
+		left_at = world.clock
+		content.visible = false
+		add_child(content)
+		await world.rest()
+		world.ground.add_child(floor_shape)
+		await world.rest()
+		loose.reverse()
+		while not loose.is_empty():
+			props.add_child(loose.pop_back())
+			await world.rest()
+	active = true
+	if stale:
+		stale = false
+		apply_graphics()
+	content.visible = true
+	if far_look:
+		far_look.visible = false
+
+
+func all_props() -> Array[Node]:
+	return props.get_children() + loose
+
+
+## Take it out again. Kept in memory, so coming back is quick and nothing is forgotten.
+func sleep() -> void:
+	active = false
+	left_at = world.clock
+	_far_trees()  # some may have been cut down
+	far_look.visible = true
+	remove_child(content)
+	world.ground.remove_child(floor_shape)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:  # what's put away belongs to nobody else
+		for e in stowed + loose:
+			if is_instance_valid(e):
+				e.free()
+		if is_instance_valid(content) and content.get_parent() == null:
+			content.free()
+		if is_instance_valid(floor_shape) and floor_shape.get_parent() == null:
+			floor_shape.free()
 
 
 ## Grass and trees, as detailed as the player's settings ask for.
-func _apply_graphics() -> void:
+func apply_graphics() -> void:
 	var g: Dictionary = Settings.look()
 	var reach: float = g["grass"]
 	for mmi in _ground_cover:
@@ -81,28 +148,46 @@ func _apply_graphics() -> void:
 		Models.set_tree_range(null, t)
 
 
-func height_at(x: float, z: float) -> float:
-	var d := Vector2(x, z).length() / RADIUS - coast.get_noise_2d(x, z) * 0.3
+# --- Shape -----------------------------------------------------------------
+
+## The island by itself.
+func _base(x: float, z: float) -> float:
+	var wx := x + position.x
+	var wz := z + position.z
+	var d: float = Vector2(x, z).length() / RADIUS - world.coast.get_noise_2d(wx, wz) * 0.3
 	var mask := 1.0 - smoothstep(0.5, 1.0, d)
-	var n := noise.get_noise_2d(x, z) * 0.5 + 0.5
-	var h := (2.0 + n * n * MAX_H + detail.get_noise_2d(x, z) * 0.8) * mask
+	var n: float = world.noise.get_noise_2d(wx, wz) * 0.5 + 0.5
+	var h: float = (2.0 + n * n * MAX_H + world.detail.get_noise_2d(wx, wz) * 0.8) * mask
 	return h - 7.0 * (1.0 - mask) - 0.6
 
 
+## With the strips of land that join it to its neighbours. Those only ever fill in water.
+func height_at(x: float, z: float) -> float:
+	var h := _base(x, z)
+	if h >= 0.9:
+		return h
+	h = lerpf(h, world.SEABED, smoothstep(96.0, SIZE * 0.5, maxf(absf(x), absf(z))))  # so the edges meet
+	return lerpf(h, maxf(h, world.neck_at(cell, x, z)), 1.0 - smoothstep(0.3, 0.9, h))
+
+
 func slope_at(x: float, z: float) -> float:
-	var dx := height_at(x + 1.0, z) - height_at(x - 1.0, z)
-	var dz := height_at(x, z + 1.0) - height_at(x, z - 1.0)
+	var dx := _base(x + 1.0, z) - _base(x - 1.0, z)
+	var dz := _base(x, z + 1.0) - _base(x, z - 1.0)
 	return Vector2(dx, dz).length() * 0.5
 
 
 ## Ground colour (sRGB) with how much grass grows there in alpha.
 func _ground(x: float, z: float, h: float, slope: float) -> Color:
-	var k := patches.get_noise_2d(x * 1.7 + 300.0, z * 1.7)
+	var wx := x + position.x
+	var wz := z + position.z
+	var k: float = world.patches.get_noise_2d(wx * 1.7 + 300.0, wz * 1.7)
 	var c := GRASS.lerp(GRASS_DRY, clampf(k * 2.2, 0.0, 1.0)).lerp(GRASS_DARK, clampf(-k * 2.2, 0.0, 1.0))
 	var grass := 1.0
-	var bare := smoothstep(0.24, 0.36, detail.get_noise_2d(x * 0.8 - 90.0, z * 0.8))
+	var bare := smoothstep(0.24, 0.36, world.detail.get_noise_2d(wx * 0.8 - 90.0, wz * 0.8))
 	for camp in camps:
 		bare = maxf(bare, 1.0 - smoothstep(2.0, 6.0, Vector2(camp.x - x, camp.z - z).length()))
+	if h < 2.2:  # no beach where the land carries on into the next chunk
+		h = lerpf(h, 2.2, smoothstep(1.0, 2.0, world.neck_at(cell, x, z)))
 	var rocky := maxf(smoothstep(0.75, 1.05, slope), smoothstep(12.0, 14.0, h))
 	var sandy := 1.0 - smoothstep(0.9, 1.9, h + k)
 	c = c.lerp(DIRT, bare * 0.85).lerp(ROCK, rocky).lerp(SAND, sandy)
@@ -120,21 +205,33 @@ func _build_terrain() -> void:
 	for iz in n:
 		for ix in n:
 			heights[iz * n + ix] = height_at(ix * STEP - half, iz * STEP - half)
+		await world.rest()
 
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var index := PackedInt32Array()
 	verts.resize(n * n)
 	normals.resize(n * n)
+	var beyond := func(ix: int, iz: int) -> float:  # past the edge, ask the chunk next door
+		if ix >= 0 and iz >= 0 and ix < n and iz < n:
+			return heights[iz * n + ix]
+		return world.height_at(position.x + ix * STEP - half, position.z + iz * STEP - half)
 	for iz in n:
 		for ix in n:
 			var i := iz * n + ix
-			var dx := heights[iz * n + mini(ix + 1, n - 1)] - heights[iz * n + maxi(ix - 1, 0)]
-			var dz := heights[mini(iz + 1, n - 1) * n + ix] - heights[maxi(iz - 1, 0) * n + ix]
+			var dx: float
+			var dz: float
+			if ix > 0 and iz > 0 and ix < n - 1 and iz < n - 1:
+				dx = heights[i + 1] - heights[i - 1]
+				dz = heights[i + n] - heights[i - n]
+			else:
+				dx = beyond.call(ix + 1, iz) - beyond.call(ix - 1, iz)
+				dz = beyond.call(ix, iz + 1) - beyond.call(ix, iz - 1)
 			verts[i] = Vector3(ix * STEP - half, heights[i], iz * STEP - half)
 			normals[i] = Vector3(-dx, STEP * 2.0, -dz).normalized()
 			if ix < n - 1 and iz < n - 1:
 				index.append_array([i, i + 1, i + n, i + 1, i + n + 1, i + n])
+		await world.rest()
 	terrain_arrays.resize(Mesh.ARRAY_MAX)
 	terrain_arrays[Mesh.ARRAY_VERTEX] = verts
 	terrain_arrays[Mesh.ARRAY_NORMAL] = normals
@@ -142,13 +239,12 @@ func _build_terrain() -> void:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, terrain_arrays)
 
-	var body := StaticBody3D.new()
-	body.name = "Terrain"
-	body.add_to_group("terrain")
-	var shape := CollisionShape3D.new()
-	shape.shape = mesh.create_trimesh_shape()
-	body.add_child(shape)
-	add_child(body)
+	floor_shape = CollisionShape3D.new()
+	floor_shape.shape = mesh.create_trimesh_shape()
+	floor_shape.position = position
+	await world.rest()
+	world.ground.add_child(floor_shape)
+	await world.rest()
 
 
 var terrain_arrays := []
@@ -163,16 +259,18 @@ func _paint_terrain() -> void:
 		var v := verts[i]
 		var up := normals[i].y
 		colors[i] = _ground(v.x, v.z, v.y, sqrt(1.0 - up * up) / up)
+		if i % 32 == 0:
+			await world.rest()
 	terrain_arrays[Mesh.ARRAY_COLOR] = colors
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, terrain_arrays)
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
-	mi.material_override = _shader_mat("terrain")
-	add_child(mi)
+	mi.material_override = shader_mat("terrain")
+	content.add_child(mi)
 
 
-func _shader_mat(shader: String) -> ShaderMaterial:
+static func shader_mat(shader: String) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = load("res://shaders/%s.gdshader" % shader)
 	return m
@@ -180,6 +278,8 @@ func _shader_mat(shader: String) -> ShaderMaterial:
 
 ## Exact height of the terrain mesh (height_at is the smooth surface it approximates).
 func ground_at(x: float, z: float) -> float:
+	if heights.is_empty():
+		return height_at(x, z)
 	var fx := clampf((x + SIZE * 0.5) / STEP, 0.0, grid_n - 1.001)
 	var fz := clampf((z + SIZE * 0.5) / STEP, 0.0, grid_n - 1.001)
 	var ix := int(fx)
@@ -216,26 +316,30 @@ func _tuft_mesh() -> ArrayMesh:
 	arrays[Mesh.ARRAY_TEX_UV] = uv
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	mesh.surface_set_material(0, _shader_mat("grass"))
+	mesh.surface_set_material(0, shader_mat("grass"))
 	return mesh
 
 
-## Tall grass in square chunks, so far-off ones are skipped whole.
+## Tall grass in square patches, so far-off ones are skipped whole.
 func _grow_grass() -> void:
 	var mesh := _tuft_mesh()
 	var per_chunk := int(GRASS_CHUNK * GRASS_CHUNK * TUFTS_PER_M2)
-	var cells := int(RADIUS * 2.0 / GRASS_CHUNK) + 1
+	var cells := ceili(SIZE / GRASS_CHUNK)
 	for cz in cells:
 		for cx in cells:
-			var ox := -RADIUS + cx * GRASS_CHUNK
-			var oz := -RADIUS + cz * GRASS_CHUNK
+			var ox := -SIZE * 0.5 + cx * GRASS_CHUNK
+			var oz := -SIZE * 0.5 + cz * GRASS_CHUNK
 			var mid := Vector3(ox + GRASS_CHUNK * 0.5, 0, oz + GRASS_CHUNK * 0.5)
 			mid.y = ground_at(mid.x, mid.z)
 			var xforms: Array[Transform3D] = []
 			var tints: Array[Color] = []
 			for i in per_chunk:
+				if i % 16 == 0:
+					await world.rest()
 				var x := ox + rng.randf() * GRASS_CHUNK
 				var z := oz + rng.randf() * GRASS_CHUNK
+				if x > SIZE * 0.5 or z > SIZE * 0.5:
+					continue  # the next chunk's
 				var h := ground_at(x, z)
 				if h < 1.0:
 					continue
@@ -261,7 +365,7 @@ func _grow_grass() -> void:
 			mmi.position = mid
 			_ground_cover.append(mmi)
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			add_child(mmi)
+			content.add_child(mmi)
 
 
 var _ground_cover: Array[MultiMeshInstance3D] = []
@@ -280,112 +384,14 @@ func clear_grass(place: Transform3D, half: float) -> void:
 				mmi.multimesh.set_instance_transform(k, Transform3D(Basis.from_scale(Vector3.ONE * 0.001), xf.origin - Vector3(0, 3, 0)))
 
 
-func _build_water() -> void:
-	var water := MeshInstance3D.new()
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(1200, 1200)
-	water.mesh = plane
-	water.material_override = _shader_mat("water")
-	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	water.position.y = 0.0
-	add_child(water)
-
-
 ## Random point on dry land between min_h and max_h, or Vector3.INF if none found.
 func random_land_point(min_h: float = 1.0, max_h: float = 99.0, max_slope: float = 0.6) -> Vector3:
 	for i in 60:
 		var p := Vector2(rng.randf_range(-RADIUS, RADIUS), rng.randf_range(-RADIUS, RADIUS))
-		var h := height_at(p.x, p.y)
+		var h := _base(p.x, p.y)
 		if h >= min_h and h <= max_h and slope_at(p.x, p.y) <= max_slope and not _keep_clear(p.x, p.y):
 			return Vector3(p.x, h, p.y)
 	return Vector3.INF
-
-
-## Land point in a ring around a centre (used for enemy spawns).
-func land_point_near(center: Vector3, min_r: float, max_r: float) -> Vector3:
-	for i in 40:
-		var ang := rng.randf() * TAU
-		var r := rng.randf_range(min_r, max_r)
-		var x := center.x + cos(ang) * r
-		var z := center.z + sin(ang) * r
-		var h := height_at(x, z)
-		if h > 0.8:
-			return Vector3(x, h, z)
-	return Vector3.INF
-
-
-# --- Finding a way ---------------------------------------------------------
-
-const ROUTE_MARGIN := 9.0
-const ROUTE_REACH := 22.0
-var route_frame := -1
-var solid := {}  # width -> which squares are blocked, as far as anyone has had to find out
-
-func _solid_changed(node: Node) -> void:
-	if node is StaticBody3D:
-		forget_solid()
-
-
-func forget_solid() -> void:
-	solid = {}
-	set_deferred("solid", {})  # and once it has really gone
-
-
-## Is there room here for a body this wide? The ground itself doesn't count.
-func has_room(x: float, z: float, radius: float) -> bool:
-	var ball := SphereShape3D.new()
-	ball.radius = radius
-	return _room(_room_query(ball), x, z)
-
-
-func _room_query(ball: SphereShape3D) -> PhysicsShapeQueryParameters3D:
-	var q := PhysicsShapeQueryParameters3D.new()
-	q.shape = ball
-	q.collision_mask = 1 | 16  # scenery and buildings
-	q.exclude = [get_tree().get_first_node_in_group("terrain").get_rid()]
-	return q
-
-
-func _room(q: PhysicsShapeQueryParameters3D, x: float, z: float) -> bool:
-	q.transform.origin = Vector3(x, ground_at(x, z) + q.shape.radius + 0.3, z)
-	return get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty()
-
-
-## Walkable points from one place towards another, or null if a route was already planned this frame.
-func find_route(from: Vector3, to: Vector3, radius: float) -> Variant:
-	if route_frame == Engine.get_physics_frames():
-		return null
-	route_frame = Engine.get_physics_frames()
-	var a := Vector2(from.x, from.z)
-	var b := a + (Vector2(to.x, to.z) - a).limit_length(ROUTE_REACH)
-	var area := Rect2(a, Vector2.ZERO).expand(b).grow(ROUTE_MARGIN)
-	var astar := AStarGrid2D.new()
-	astar.region = Rect2i(Vector2i(area.position.floor()), Vector2i(area.size.ceil()))
-	astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
-	astar.update()
-	var ball := SphereShape3D.new()
-	ball.radius = radius * 0.95
-	var q := _room_query(ball)
-	var known: Dictionary = solid.get_or_add(snappedf(radius, 0.01), {})
-	for x in range(astar.region.position.x, astar.region.end.x):
-		for z in range(astar.region.position.y, astar.region.end.y):
-			var cell := Vector2i(x, z)
-			var blocked = known.get(cell)
-			if blocked == null:
-				blocked = not _room(q, x, z)
-				known[cell] = blocked
-			if blocked:
-				astar.set_point_solid(cell)
-	var start_cell := Vector2i(a.round())
-	if astar.is_point_solid(start_cell):  # hard against something: begin from the nearest open spot
-		var best := INF
-		for dx in range(-3, 4):
-			for dz in range(-3, 4):
-				var c := Vector2i(a.round()) + Vector2i(dx, dz)
-				if not astar.is_point_solid(c) and a.distance_to(c) < best:
-					best = a.distance_to(c)
-					start_cell = c
-	return astar.get_point_path(start_cell, Vector2i(b.round()), true)
 
 
 func spawn_point() -> Vector3:
@@ -395,23 +401,27 @@ func spawn_point() -> Vector3:
 			var ang := k * TAU / 12.0
 			var x := cos(ang) * r
 			var z := sin(ang) * r
-			var h := height_at(x, z)
+			var h := _base(x, z)
 			if h > 1.5 and h < 10.0 and slope_at(x, z) < 0.4:
 				return Vector3(x, h + 0.5, z)
-	return Vector3(0, height_at(0, 0) + 2.0, 0)
+	return Vector3(0, _base(0, 0) + 2.0, 0)
 
 
 func _scatter() -> void:
-	var props := Node3D.new()
+	props = Node3D.new()
 	props.name = "Props"
-	add_child(props)
-	_build_camps(props)
-	_paint_terrain()
-	_place(props, 270, 1.8, 13.0, 0.7, "tree")
-	_place(props, 110, 1.0, 99.0, 1.2, "rock")
-	_place(props, 30, 5.0, 99.0, 1.2, "gold")
-	_place(props, 55, 1.5, 10.0, 0.6, "bush")
-	_scatter_decor()
+	content.add_child(props)
+	await _build_camps()
+	await _paint_terrain()
+	if tree_spots.is_empty():
+		await _pick_trees()
+	for spot in tree_spots:
+		_put("tree", spot[0], spot[1])
+		await world.rest()
+	await _place(110, 1.0, 99.0, 1.2, "rock")
+	await _place(30, 5.0, 99.0, 1.2, "gold")
+	await _place(55, 1.5, 10.0, 0.6, "bush")
+	await _scatter_decor()
 
 	var chests: Array[Vector3] = []
 	var tries := 0
@@ -432,24 +442,36 @@ func _scatter() -> void:
 		props.add_child(obj)
 		obj.position = p
 		obj.rotation.y = rng.randf() * TAU
-	_scatter_crates(props)
+		await world.rest()
+	_scatter_crates()
+
+
+## The run begins, or began before this was built.
+func begin(survival: bool) -> void:
+	if survival:
+		_to_survival()
 
 
 ## Survival has no chests or totems: more crates stand in their place, stocked for it. Also numbers
 ## every prop, so a save can tell which are gone.
-func to_survival() -> void:
-	var props := get_node("Props")
+func _to_survival() -> void:
 	var n := 0
 	for c in props.get_children():
 		if c.is_in_group("chest") or c.is_in_group("totem"):
 			var p: Vector3 = c.position
 			props.remove_child(c)
 			c.queue_free()
-			_add_crate(props, p, n % 3 == 0)
+			_add_crate(p, n % 3 == 0)
 			n += 1
-	for i in props.get_child_count():
-		var c := props.get_child(i)
-		c.set_meta("uid", i)
+	var home := 0
+	var between := 0
+	for c in props.get_children():
+		if c.has_meta("link"):
+			c.set_meta("uid", LINK_UID + between)
+			between += 1
+		else:
+			c.set_meta("uid", home)
+			home += 1
 		if c.is_in_group("loot"):
 			c.grid.items.clear()
 			Loot.fill(c.grid, "crate")
@@ -457,27 +479,21 @@ func to_survival() -> void:
 
 ## Each morning, a few of the places you've emptied turn up something new.
 func restock() -> void:
-	for c in get_node("Props").get_children():
+	for c in all_props():
 		if c.is_in_group("loot") and c.is_empty() and randf() < 0.25:
 			Loot.fill(c.grid, "crate")
 
 
-## Flatten the grass under something you built.
-func clear_for(id: String, place: Transform3D) -> void:
-	if id in ["floor", "campfire", "chest", "bed", "barrel"]:
-		clear_grass(place, 1.25 if id == "floor" else (1.0 if id == "bed" else 0.75))
-
-
 ## Free crates and barrels to search.
-func _scatter_crates(props: Node3D) -> void:
+func _scatter_crates() -> void:
 	for i in 24 - CAMPS * 4:
 		var p := random_land_point(1.0, 11.0, 0.4)
 		if p == Vector3.INF:
 			continue
-		_add_crate(props, p, i % 3 == 0)
+		_add_crate(p, i % 3 == 0)
 
 
-func _add_crate(props: Node3D, p: Vector3, barrel: bool) -> void:
+func _add_crate(p: Vector3, barrel: bool) -> Node3D:
 	var c := Loot.new()
 	if barrel:
 		c.title = "Barrel"
@@ -488,6 +504,7 @@ func _add_crate(props: Node3D, p: Vector3, barrel: bool) -> void:
 	props.add_child(c)
 	c.position = p
 	c.rotation.y = rng.randf() * TAU
+	return c
 
 
 # --- Camps -----------------------------------------------------------------
@@ -500,7 +517,7 @@ func _keep_clear(x: float, z: float) -> bool:
 
 
 ## Abandoned camps on flat ground, well apart. Each holds four things to search.
-func _build_camps(props: Node3D) -> void:
+func _find_camps() -> void:
 	var spots: Array[Vector3] = []
 	for gap in [50.0, 35.0, 22.0]:
 		for i in 60:
@@ -511,29 +528,33 @@ func _build_camps(props: Node3D) -> void:
 				continue
 			spots.append(p)
 	camps = spots
+
+
+func _build_camps() -> void:
 	for i in camps.size():
-		_build_camp(props, camps[i], i)
+		_build_camp(camps[i], i)
+		await world.rest()
 
 
-func _build_camp(props: Node3D, c: Vector3, index: int) -> void:
+func _build_camp(c: Vector3, index: int) -> void:
 	var turn := rng.randf() * TAU
 	camp_turns.append(turn)
 	var at := func(angle: float, r: float) -> Vector3:
 		var x := c.x + sin(turn + angle) * r
 		var z := c.z + cos(turn + angle) * r
 		return Vector3(x, ground_at(x, z), z)
-	_solid(props, "campfire", c, 0.0)
-	_solid(props, "tent", at.call(0.0, 4.6), turn + PI)
-	_solid(props, "log", at.call(1.9, 2.3), turn + 1.9)
-	_solid(props, "sandbags", at.call(PI, 6.2), turn + PI)
+	_solid("campfire", c, 0.0)
+	_solid("tent", at.call(0.0, 4.6), turn + PI)
+	_solid("log", at.call(1.9, 2.3), turn + 1.9)
+	_solid("sandbags", at.call(PI, 6.2), turn + PI)
 	if index < 2:
-		_solid(props, "watchtower", at.call(-1.75, 6.4), turn)
+		_solid("watchtower", at.call(-1.75, 6.4), turn)
 	for k in 4:
-		_add_crate(props, at.call([0.75, 1.0, 2.6, -0.65][k], [4.4, 5.3, 5.0, 4.6][k]), k == 1 or k == 2)
+		_add_crate(at.call([0.75, 1.0, 2.6, -0.65][k], [4.4, 5.3, 5.0, 4.6][k]), k == 1 or k == 2)
 
 
 ## Scenery you can't walk through.
-func _solid(props: Node3D, model: String, p: Vector3, turn: float) -> void:
+func _solid(model: String, p: Vector3, turn: float) -> void:
 	var m := Models.spawn(DIR + model + ".glb")
 	props.add_child(m)
 	m.position = p
@@ -556,20 +577,138 @@ func _make(kind: String) -> Node3D:
 	return r
 
 
-func _place(parent: Node3D, amount: int, min_h: float, max_h: float, max_slope: float, kind: String) -> void:
+func _place(amount: int, min_h: float, max_h: float, max_slope: float, kind: String) -> void:
 	for i in amount:
 		var p := random_land_point(min_h, max_h, max_slope)
-		if kind == "tree":  # gather into groves, leaving open meadow between
-			for k in 6:
-				if p == Vector3.INF or patches.get_noise_2d(p.x, p.z) < -0.04 or rng.randf() < 0.12:
-					break
-				p = random_land_point(min_h, max_h, max_slope)
 		if p == Vector3.INF:
 			continue
-		var node := _make(kind)
-		node.position = p - Vector3(0, 0.15, 0)  # set before _ready so props can pick a biome look
-		node.rotation.y = rng.randf() * TAU
-		parent.add_child(node)
+		_put(kind, p, rng.randf() * TAU)
+		await world.rest()
+
+
+func _put(kind: String, p: Vector3, turn: float) -> Node3D:
+	var node := _make(kind)
+	node.position = p - Vector3(0, 0.15, 0)  # set before _ready so props can pick a biome look
+	node.rotation.y = turn
+	props.add_child(node)
+	return node
+
+
+## Trees gather into groves, leaving open meadow between.
+func _pick_trees() -> void:
+	var spots := []
+	for i in 270:
+		var p := random_land_point(1.8, 13.0, 0.7)
+		for k in 6:
+			if p == Vector3.INF or world.patches.get_noise_2d(p.x + position.x, p.z + position.z) < -0.04 or rng.randf() < 0.12:
+				break
+			p = random_land_point(1.8, 13.0, 0.7)
+		if p != Vector3.INF:
+			spots.append([p, rng.randf() * TAU])
+		await world.rest()
+	tree_spots = spots
+
+
+## Trees, rocks and the odd crate along the strips of land between chunks.
+func _dress_links() -> void:
+	var dice := RandomNumberGenerator.new()  # its own, so the rest falls just as it did without them
+	dice.seed = hash([rng.seed, "links"])
+	var taken: Array[Vector2] = []
+	for side: Vector2i in world.SIDES:
+		if not world.tiles.has(cell + side):
+			continue
+		for kind in ["tree", "tree", "rock", "tree", "bush", "tree", "crate", "tree", "rock", "tree", "tree", "bush", "tree", "gold", "tree", "tree"]:
+			for attempt in 12:
+				var along := dice.randf_range(58.0, SIZE * 0.5 - 1.0)
+				var across := dice.randf_range(-42.0, 42.0)
+				var at := Vector2(along * side.x, across) if side.x != 0 else Vector2(across, along * side.y)
+				var h := height_at(at.x, at.y)
+				if h < 1.4 or _base(at.x, at.y) > 0.9 or taken.any(func(o): return o.distance_to(at) < 4.0):
+					continue
+				taken.append(at)
+				var p := Vector3(at.x, h, at.y)
+				var node := _add_crate(p, false) if kind == "crate" else _put(kind, p, dice.randf() * TAU)
+				node.set_meta("link", true)
+				break
+			await world.rest()
+
+
+# --- From afar -------------------------------------------------------------
+
+## The outline other chunks see: coarse ground and simple trees, with nothing to bump into.
+func build_far() -> void:
+	await _plan()
+	var n := roundi(SIZE / FAR_STEP) + 1
+	var half := SIZE * 0.5
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var index := PackedInt32Array()
+	for iz in n:
+		for ix in n:
+			var x := ix * FAR_STEP - half
+			var z := iz * FAR_STEP - half
+			var h := height_at(x, z)
+			var up := Vector3(h - height_at(x + 2.0, z), 2.0, h - height_at(x, z + 2.0)).normalized()
+			verts.append(Vector3(x, h, z))
+			normals.append(up)
+			colors.append(_ground(x, z, h, sqrt(1.0 - up.y * up.y) / up.y))
+			if ix < n - 1 and iz < n - 1:
+				var i := iz * n + ix
+				index.append_array([i, i + 1, i + n, i + 1, i + n + 1, i + n])
+			if ix % 8 == 0:
+				await world.rest()
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_INDEX] = index
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	for path in ResourceNode.TREES:  # one a slice: thinning the leaves takes a moment the first time
+		Models.outline(path)
+		await world.rest()
+	far_look = Node3D.new()
+	far_look.visible = not active
+	var land := MeshInstance3D.new()
+	land.mesh = mesh
+	land.material_override = shader_mat("terrain")
+	land.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	far_look.add_child(land)
+	add_child(far_look)
+	_far_trees()
+	has_far = true
+
+
+func _far_trees() -> void:
+	var spots := []
+	if built:
+		for c in props.get_children():
+			if c is ResourceNode and c.kind == "tree" and not c.is_queued_for_deletion():
+				spots.append([c.position, c.rotation.y])
+	else:
+		for s in tree_spots:
+			spots.append([s[0] - Vector3(0, 0.15, 0), s[1]])
+	var by_model := {}
+	for s in spots:
+		var look := ResourceNode.tree_look(s[0])
+		by_model.get_or_add(look[0], []).append(Transform3D(Basis(Vector3.UP, s[1]).scaled(Vector3.ONE * look[1]), s[0]))
+	for c in far_look.get_children().slice(1):
+		far_look.remove_child(c)
+		c.free()
+	for path in by_model:
+		for part in Models.outline(path):  # [mesh, where it sits on a tree 1 m tall]
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = part[0]
+			mm.instance_count = by_model[path].size()
+			for i in mm.instance_count:
+				mm.set_instance_transform(i, by_model[path][i] * part[1])
+			var mmi := MultiMeshInstance3D.new()
+			mmi.multimesh = mm
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			far_look.add_child(mmi)
 
 
 const DECOR := {
@@ -599,6 +738,7 @@ func _scatter_decor() -> void:
 			var p := random_land_point(cfg[1], cfg[2], 0.8)
 			if p == Vector3.INF:
 				continue
+			await world.rest()
 			var s: float = cfg[3] * rng.randf_range(0.7, 1.4)
 			var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * s)
 			xforms.append(Transform3D(basis, p - Vector3(0, 0.05, 0)))
@@ -609,4 +749,4 @@ func _scatter_decor() -> void:
 		mmi.multimesh = mm
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_ground_cover.append(mmi)
-		add_child(mmi)
+		content.add_child(mmi)

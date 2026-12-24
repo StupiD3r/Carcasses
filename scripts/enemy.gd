@@ -551,7 +551,7 @@ func _wander_on() -> void:
 	var island = get_tree().current_scene.island
 	for i in 6:
 		var at := global_position + Vector3(randf_range(-14, 14), 0, randf_range(-14, 14))
-		if island.height_at(at.x, at.z) > 0.8:
+		if island.loaded(at.x, at.z) and island.height_at(at.x, at.z) > 0.8:
 			goal = at
 			return
 	goal = global_position
@@ -727,7 +727,7 @@ func _vampire_move(dir: Vector3, dist: float) -> Vector3:
 		var scene := get_tree().current_scene
 		if scene and "island" in scene and scene.island:
 			var h: float = scene.island.height_at(behind.x, behind.z)
-			if h > 0.0 and scene.island.has_room(behind.x, behind.z, radius):
+			if h > 0.0 and scene.island.loaded(behind.x, behind.z) and scene.island.has_room(behind.x, behind.z, radius):
 				Fx.burst(global_position + Vector3(0, height * 0.5, 0), Color(0.3, 0.29, 0.28), 22, 4.0, 0.22)
 				global_position = Vector3(behind.x, h + 0.3, behind.z)
 				Fx.burst(global_position + Vector3(0, height * 0.5, 0), Color(0.3, 0.29, 0.28), 22, 4.0, 0.22)

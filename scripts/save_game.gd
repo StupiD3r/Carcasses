@@ -2,7 +2,7 @@ extends RefCounted
 ## Writes a Survival run to disk and puts it back. The island itself is rebuilt from its seed, so only
 ## what changed is stored: what you built, carry and have used up. Dying erases the save.
 
-const VERSION := 1
+const VERSION := 2  # 1 had a map of one chunk, and still loads
 const Piece = preload("res://scripts/build_piece.gd")
 const Item = preload("res://scripts/item.gd")
 const Grid = preload("res://scripts/inv_grid.gd")
@@ -26,7 +26,11 @@ static func read() -> Dictionary:
 	if f == null or f.get_length() < 8:
 		return {}
 	var data = f.get_var()
-	return data if data is Dictionary and data.get("version", 0) == VERSION else {}
+	if not data is Dictionary or not data.get("version", 0) in [1, VERSION]:
+		return {}
+	if data["version"] == 1:
+		data["tiles"] = {Vector2i.ZERO: {"props": data["props"], "infected": [], "alone": true}}
+	return data
 
 
 static func write(main) -> bool:
@@ -76,16 +80,13 @@ static func _collect(main) -> Dictionary:
 	for s in Game.equip:
 		equip[s] = _pack_item(Game.equip[s])
 
-	var props := {}  # what is still standing, by number
-	for c in main.island.get_node("Props").get_children():
-		if c.is_queued_for_deletion():
-			continue
-		var state := {}
-		if c.is_in_group("loot"):
-			state["grid"] = _pack_grid(c.grid)
-		elif c.is_in_group("bush"):
-			state["regrow"] = c.regrow
-		props[c.get_meta("uid")] = state
+	# Every chunk you've been near, whether it's loaded or put away.
+	var tiles := {}
+	for t in main.island.tiles.values():
+		if t.built:
+			tiles[t.cell] = {"props": _pack_props(main, t), "infected": _pack_infected(t.stowed)}
+		elif main.island.saved.has(t.cell):
+			tiles[t.cell] = main.island.saved[t.cell]
 
 	var pieces: Array = main.get_tree().get_nodes_in_group("building").filter(func(b): return not b.gone)
 	var built := []
@@ -103,18 +104,38 @@ static func _collect(main) -> Dictionary:
 		if c.is_bag and not c.is_queued_for_deletion() and not c.is_empty():
 			bags.append({"title": c.title, "at": c.global_position, "grid": _pack_grid(c.grid)})
 
-	var infected := []
-	for e in main.enemies.get_children():
-		if e.hp > 0.0 and not e.is_queued_for_deletion():
-			infected.append({"type": e.type, "at": e.global_position, "yaw": e.rotation.y, "hp": e.hp, "after": e.state != "wander", "goal": e._goal()})
 	return {
 		"version": VERSION, "seed": Game.run_seed, "class": Game.player_class, "day": Game.day, "kills": Game.kills,
-		"time": main.time_of_day, "night": main.is_night, "spawn_left": main.spawn_left, "infected": infected,
+		"time": main.time_of_day, "night": main.is_night, "spawn_left": main.spawn_left, "infected": _pack_infected(main.enemies.get_children()),
 		"food": Game.needs.food, "water": Game.needs.water, "rest": Game.needs.rest,
 		"equip": equip, "pockets": _pack_grid(Game.pockets), "pouch": _pack_grid(Game.pouch),
 		"at": p.global_position, "yaw": p.rotation.y, "pitch": p.cam.rotation.x, "health": p.health, "stamina": p.stamina, "weapon": p.weapon,
-		"props": props, "built": built, "bags": bags,
+		"tiles": tiles, "built": built, "bags": bags,
 	}
+
+
+## What is still standing on a chunk, by number.
+static func _pack_props(main, tile) -> Dictionary:
+	var away: float = 0.0 if tile.active else main.island.clock - tile.left_at
+	var props := {}
+	for c in tile.all_props():
+		if c.is_queued_for_deletion():
+			continue
+		var state := {}
+		if c.is_in_group("loot"):
+			state["grid"] = _pack_grid(c.grid)
+		elif c.is_in_group("bush"):
+			state["regrow"] = maxf(c.regrow - away, 0.0)
+		props[c.get_meta("uid")] = state
+	return props
+
+
+static func _pack_infected(list: Array) -> Array:
+	var out := []
+	for e in list:
+		if e.hp > 0.0 and not e.is_queued_for_deletion():
+			out.append({"type": e.type, "at": e.position, "yaw": e.rotation.y, "hp": e.hp, "after": e.state != "wander", "goal": e._goal()})
+	return out
 
 
 # --- Loading ---------------------------------------------------------------
@@ -134,21 +155,42 @@ static func apply_game(d: Dictionary) -> void:
 	Game.needs.rest = d["rest"]
 
 
-## Everything in the world. The island has already been built from the saved seed.
-static func apply_world(main, d: Dictionary) -> void:
-	main.time_of_day = d["time"]
-	main.is_night = d["night"]
-	main.spawn_left = d["spawn_left"]
-	for c in main.island.get_node("Props").get_children():
+## One chunk, just built from the saved seed: take away what's gone and refill what's been searched.
+static func apply_tile(main, tile, d: Dictionary) -> void:
+	for c in tile.all_props():
 		var uid: int = c.get_meta("uid")
 		if not d["props"].has(uid):
-			c.queue_free()
+			if not (d.get("alone", false) and c.has_meta("link")):  # the save is older than those
+				c.queue_free()
 			continue
 		var state: Dictionary = d["props"][uid]
 		if state.has("grid") and "grid" in c:
 			c.grid = _open_grid(state["grid"])
 		if state.has("regrow") and state["regrow"] > 0.0:
 			c.pick(state["regrow"])
+	_place_infected(main, d["infected"])
+
+
+static func _place_infected(main, list: Array) -> void:
+	for i in list:
+		var e = main._spawn_at(i["type"], i["at"])
+		if e:
+			e.global_position = i["at"] + Vector3(0, 0.05, 0)
+			e.rotation.y = i["yaw"]
+			e.hp = minf(i["hp"], e.max_hp)
+			if i["after"]:
+				e._look_into(i["goal"])
+
+
+## Everything in the world. The chunk you were on has already been built from the saved seed.
+static func apply_world(main, d: Dictionary) -> void:
+	main.time_of_day = d["time"]
+	main.is_night = d["night"]
+	main.spawn_left = d["spawn_left"]
+	main.island.saved = d["tiles"].duplicate()
+	for t in main.island.tiles.values():
+		if t.built:
+			main.island.restore(t)
 
 	var pieces := []
 	for b in d["built"]:
@@ -183,12 +225,5 @@ static func apply_world(main, d: Dictionary) -> void:
 	pl.health = d["health"]
 	pl.stamina = d["stamina"]
 	pl.weapon = d["weapon"]
-	for i in d.get("infected", []):
-		var e = main._spawn_at(i["type"], i["at"])
-		if e:
-			e.global_position = i["at"] + Vector3(0, 0.05, 0)
-			e.rotation.y = i["yaw"]
-			e.hp = minf(i["hp"], e.max_hp)
-			if i["after"]:
-				e._look_into(i["goal"])
+	_place_infected(main, d.get("infected", []))
 	Game.inventory_changed.emit()

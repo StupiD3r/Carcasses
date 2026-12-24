@@ -405,11 +405,13 @@ func _process(_delta: float) -> void:
 	var secs := int(main.time_to_next_phase())
 	if main.is_night:
 		clock_label.text = "Night %d\nDawn in %d:%02d" % [Game.day, secs / 60, secs % 60]
+		clock_label.text += "\n%s" % main.island.area_name(player.global_position)
 		if not Game.survival():
 			clock_label.text += "   Enemies: %d" % main.enemies.get_child_count()
 		clock_label.modulate = Color(0.75, 0.8, 1.0)
 	else:
 		clock_label.text = "Day %d\nNightfall in %d:%02d" % [Game.day, secs / 60, secs % 60]
+		clock_label.text += "\n%s" % main.island.area_name(player.global_position)
 		clock_label.modulate = Color(1, 0.97, 0.85)
 
 	prompt_label.text = player.get_aim_prompt() if not inventory.visible and player.gun.aim < 0.5 else ""
@@ -685,6 +687,7 @@ func _class_card(id: String) -> Control:
 ## Out of the menus and into the world.
 func start_run() -> void:
 	main.menu.leave()
+	main.island.begin(Game.survival())
 	_show_mode()
 	select_panel.visible = false
 	for p in previews:

@@ -93,21 +93,81 @@ func set_tree_range(near: GeometryInstance3D, far: GeometryInstance3D) -> void:
 		far.visibility_range_begin = reach
 
 
+var _outlines := {}
+
+## A tree for the horizon, as [mesh, where it sits on a tree 1 m tall]. Few and huge leaves, or plain
+## cones for a pine.
+func outline(path: String) -> Array:
+	if not _outlines.has(path):
+		var parts := []
+		var tree := spawn_sized(path, 1.0)
+		for mi: MeshInstance3D in tree.find_children("*", "MeshInstance3D", true, false):
+			var at := mi.transform
+			var up := mi.get_parent()
+			while up is Node3D:
+				at = up.transform * at
+				up = up.get_parent()
+			var thin := _cones(mi.mesh) if path.contains("pine") else _thin_leaves(mi.mesh, 22, 3.7)
+			parts.append([thin if thin else mi.mesh, at])
+		tree.free()
+		_outlines[path] = parts
+	return _outlines[path]
+
+
+## A copy with its needles as three stacked cones.
+func _cones(mesh: Mesh) -> ArrayMesh:
+	var out := ArrayMesh.new()
+	for s in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(s)
+		if mesh.surface_get_material(s) == leaf_mat():
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var box := AABB(verts[0], Vector3.ZERO)
+			for v in verts:
+				box = box.expand(v)
+			var tint := Color(0.2, 0.27, 0.15)
+			if arrays[Mesh.ARRAY_COLOR] != null:
+				tint = Color(0, 0, 0, 0)
+				for c: Color in arrays[Mesh.ARRAY_COLOR]:
+					tint += c / arrays[Mesh.ARRAY_COLOR].size()
+			var mid := box.get_center()
+			var v := PackedVector3Array()
+			var nn := PackedVector3Array()
+			var cc := PackedColorArray()
+			for k in 3:
+				var low := box.position.y + box.size.y * k * 0.28
+				var top := Vector3(mid.x, minf(low + box.size.y * 0.5, box.end.y), mid.z)
+				var wide := maxf(box.size.x, box.size.z) * 0.45 * (1.0 - k * 0.28)
+				for i in 7:
+					var a := Vector3(cos(i * TAU / 7.0), 0, sin(i * TAU / 7.0))
+					var b := Vector3(cos((i + 1) * TAU / 7.0), 0, sin((i + 1) * TAU / 7.0))
+					v.append_array([Vector3(mid.x, low, mid.z) + a * wide, Vector3(mid.x, low, mid.z) + b * wide, top])
+					nn.append_array([(a + Vector3.UP * 0.4).normalized(), (b + Vector3.UP * 0.4).normalized(), (a + b + Vector3.UP).normalized()])
+					cc.append_array([tint, tint, tint])
+			arrays = []
+			arrays.resize(Mesh.ARRAY_MAX)
+			arrays[Mesh.ARRAY_VERTEX] = v
+			arrays[Mesh.ARRAY_NORMAL] = nn
+			arrays[Mesh.ARRAY_COLOR] = cc
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		out.surface_set_material(s, mesh.surface_get_material(s))
+	return out
+
+
 ## A copy with fewer, larger leaves, or null if it has none to spare.
-func _thin_leaves(mesh: Mesh) -> ArrayMesh:
+func _thin_leaves(mesh: Mesh, kept := LEAVES_KEPT, growth := LEAF_GROWTH) -> ArrayMesh:
 	var out := ArrayMesh.new()
 	var thinned := false
 	for s in mesh.get_surface_count():
 		var arrays := mesh.surface_get_arrays(s)
 		if mesh.surface_get_material(s) == leaf_mat() and arrays[Mesh.ARRAY_INDEX] != null:
-			arrays = _fewer_leaves(arrays)
+			arrays = _fewer_leaves(arrays, kept, growth)
 			thinned = true
 		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		out.surface_set_material(s, mesh.surface_get_material(s))
 	return out if thinned else null
 
 
-func _fewer_leaves(arrays: Array) -> Array:
+func _fewer_leaves(arrays: Array, kept: int, growth: float) -> Array:
 	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
 	# Triangles that share a corner belong to the same leaf.
@@ -133,7 +193,7 @@ func _fewer_leaves(arrays: Array) -> Array:
 	var n := 0
 	for r in leaves:
 		n += 1
-		if leaves.size() > 30 and n % LEAVES_KEPT != 0:
+		if leaves.size() > 30 and n % kept != 0:
 			continue
 		for t: int in leaves[r]:
 			keep.append_array([index[t], index[t + 1], index[t + 2]])
@@ -146,7 +206,7 @@ func _fewer_leaves(arrays: Array) -> Array:
 			for i: int in mine:
 				mid += verts[i] / mine.size()
 			for i: int in mine:
-				verts[i] = mid + (verts[i] - mid) * LEAF_GROWTH
+				verts[i] = mid + (verts[i] - mid) * growth
 	# Only the corners still in use.
 	var moved := {}
 	var order := PackedInt32Array()

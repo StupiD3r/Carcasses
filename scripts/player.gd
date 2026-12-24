@@ -12,7 +12,7 @@ const REACH := 3.4
 const CLEAVE_RANGE := 3.6
 const CLEAVE_ANGLE := 0.55  # cos of half-angle (~57 degrees each side)
 const SWING_TIME := 0.32
-const WORLD_LIMIT := 104.0
+const WORLD_LIMIT := 324.0  # from the middle of the map to each side
 const DASH_SPEED := 24.0
 const DASH_TIME := 0.18
 const DASH_COOLDOWN := 1.1
@@ -379,11 +379,8 @@ func _physics_process(delta: float) -> void:
 		Game.noise(global_position, 14.0 if sprinting else 5.0)
 
 	# Keep the player on the map.
-	var flat := Vector2(global_position.x, global_position.z)
-	if flat.length() > WORLD_LIMIT:
-		flat = flat.normalized() * WORLD_LIMIT
-		global_position.x = flat.x
-		global_position.z = flat.y
+	global_position.x = clampf(global_position.x, -WORLD_LIMIT, WORLD_LIMIT)
+	global_position.z = clampf(global_position.z, -WORLD_LIMIT, WORLD_LIMIT)
 	if global_position.y < -30.0:
 		invuln = 0.0
 		take_damage(9999.0)

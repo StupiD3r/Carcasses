@@ -28,15 +28,24 @@ func _ready() -> void:
 const DIR := "res://assets/island/"
 
 
+const TREES := [DIR + "dead.glb", DIR + "pine_a.glb", DIR + "pine_b.glb", DIR + "oak_a.glb", DIR + "oak_b.glb", DIR + "oak_c.glb"]
+
+
+## Which model stands at a place, and how tall. Oaks on the low ground, pines taking over uphill, and
+## the odd dead tree.
+static func tree_look(at: Vector3) -> Array:
+	var dice := RandomNumberGenerator.new()
+	dice.seed = hash(at)
+	if dice.randf() < 0.05:
+		return [TREES[0], dice.randf_range(4.5, 6.5)]
+	if dice.randf() < smoothstep(3.5, 9.0, at.y):
+		return [TREES[1 + dice.randi() % 2], dice.randf_range(8.0, 13.0)]
+	return [TREES[3 + dice.randi() % 3], dice.randf_range(6.5, 9.5)]
+
+
 func _build_tree() -> void:
-	# Oaks on the low ground, pines taking over uphill, and the odd dead tree.
-	var m: Node3D
-	if look.randf() < 0.05:
-		m = Models.spawn_sized(DIR + "dead.glb", look.randf_range(4.5, 6.5))
-	elif look.randf() < smoothstep(3.5, 9.0, position.y):
-		m = Models.spawn_sized(DIR + ["pine_a", "pine_b"][look.randi() % 2] + ".glb", look.randf_range(8.0, 13.0))
-	else:
-		m = Models.spawn_sized(DIR + ["oak_a", "oak_b", "oak_c"][look.randi() % 3] + ".glb", look.randf_range(6.5, 9.5))
+	var it := tree_look(position)
+	var m := Models.spawn_sized(it[0], it[1])
 	visual.add_child(m)
 	Models.lighten_tree(m)
 	var col := CollisionShape3D.new()

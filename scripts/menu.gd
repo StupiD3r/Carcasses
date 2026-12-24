@@ -299,8 +299,8 @@ func _build_stage() -> void:
 	main.time_of_day = DUSK
 	main._update_lighting()
 	var isl = main.island
-	var c: Vector3 = isl.camps[0] if not isl.camps.is_empty() else isl.start
-	var turn: float = isl.camp_turns[0] if not isl.camps.is_empty() else 0.0
+	var c: Vector3 = isl.camps[0] if not isl.camp_turns.is_empty() else isl.start
+	var turn: float = isl.camp_turns[0] if not isl.camp_turns.is_empty() else 0.0
 	var at := func(angle: float, r: float) -> Vector3:
 		var x := c.x + sin(turn + angle) * r
 		var z := c.z + cos(turn + angle) * r

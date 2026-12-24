@@ -1,7 +1,7 @@
 extends Node3D
-## Builds the run: island, player, HUD, lighting. Drives the day/night cycle and night waves.
+## Builds the run: map, player, HUD, lighting. Drives the day/night cycle and night waves.
 
-const Island = preload("res://scripts/island.gd")
+const World = preload("res://scripts/world.gd")
 const Player = preload("res://scripts/player.gd")
 const Enemy = preload("res://scripts/enemy.gd")
 const Hud = preload("res://scripts/hud.gd")
@@ -24,7 +24,7 @@ const HORIZON_DAY := Color(0.80, 0.74, 0.66)
 const HORIZON_DUSK := Color(0.86, 0.52, 0.36)
 const HORIZON_NIGHT := Color(0.10, 0.125, 0.17)
 
-var island: Island
+var island: World
 var player: Player
 var hud: Hud
 var menu: Menu
@@ -46,13 +46,14 @@ func _ready() -> void:
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF  # only moving things opt in
 	_setup_environment()
 
-	island = Island.new()
-	add_child(island)
-	island.generate(Game.run_seed)
-
 	enemies = Node3D.new()
 	enemies.name = "Enemies"
 	add_child(enemies)
+
+	island = World.new()
+	add_child(island)
+	island.generate(Game.run_seed, Game.loading.get("at", Vector3.ZERO))
+	island.opened.connect(_on_chunk_opened)
 
 	player = Player.new()
 	add_child(player)
@@ -204,24 +205,34 @@ func _live(delta: float) -> void:
 
 ## A new Survival run, right after picking a survivor.
 func begin_survival() -> void:
-	island.to_survival()
 	roam_timer = 45.0
-	_populate()
+	_populate(island.tile_at(player.global_position.x, player.global_position.z))
 	save_run()
 
 
-## How many infected roam the island by day.
+## How many infected roam a chunk by day.
 func infected_count() -> int:
 	return mini(14 + Game.day * 2, 45)
 
 
+## The first time you come near a chunk, it has infected of its own.
+func _on_chunk_opened(tile: World.Island, fresh: bool) -> void:
+	if fresh and Game.survival():
+		_populate(tile)
+
+
 ## Scatter them about, in ones and small groups, away from you.
-func _populate() -> void:
+func _populate(tile: World.Island) -> void:
+	# Room is left for the night's hordes when two chunks are loaded at once.
+	var full := mini(enemies.get_child_count() + infected_count(), MAX_ENEMIES - 12)
 	for i in 60:
-		if enemies.get_child_count() >= infected_count():
+		if enemies.get_child_count() >= full:
 			return
-		var p := island.random_land_point(1.0, 12.0, 0.6)
-		if p == Vector3.INF or p.distance_to(player.global_position) < 32.0:
+		var p := tile.random_land_point(1.0, 12.0, 0.6)
+		if p == Vector3.INF:
+			continue
+		p += tile.position
+		if p.distance_to(player.global_position) < 32.0:
 			continue
 		for k in [1, 1, 2, 4].pick_random():
 			var at := island.land_point_near(p, 0.0, 3.0)
@@ -231,11 +242,10 @@ func _populate() -> void:
 
 func _resume(data: Dictionary) -> void:
 	Save.apply_game(data)
-	island.to_survival()
 	hud.start_run()
 	Save.apply_world(self, data)
 	if not data.has("infected"):
-		_populate()
+		_populate(island.tile_at(player.global_position.x, player.global_position.z))
 	_update_lighting()
 	player.refresh_weapon()
 	Game.say("Day %d. Welcome back to your camp." % Game.day, Color(1, 0.9, 0.5))
@@ -305,6 +315,7 @@ func _sleep_through(safe: bool) -> void:
 	player.wear(part * 60.0)
 	for b in get_tree().get_nodes_in_group("building") + get_tree().get_nodes_in_group("bush"):
 		b.pass_time(part * day_length())
+	island.skip_time(part * day_length())
 	_advance(part)
 	_update_lighting()
 	if woken:
