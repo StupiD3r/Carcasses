@@ -34,6 +34,7 @@ var boss_name: Label
 var select_panel: Control
 var ui_theme: Theme
 var previews: Array[Node3D] = []
+var class_plays := {}  # each survivor's PLAY button
 var marker_root: Control
 var markers: Array[Label] = []
 const MARKER_RANGE := 75.0
@@ -617,7 +618,11 @@ func show_class_select() -> void:
 	for id in class_descs:
 		class_descs[id].text = Game.CLASSES[id]["survival" if Game.survival() else "desc"]
 	select_panel.visible = true
+	class_plays[Game.player_class].grab_focus()  # start on your last pick
 
+
+const CARD_EDGE := Color(0.28, 0.29, 0.26)
+const CARD_PICKED := Color(0.90, 0.68, 0.34)
 
 func _class_card(id: String) -> Control:
 	var info: Dictionary = Game.CLASSES[id]
@@ -627,7 +632,7 @@ func _class_card(id: String) -> Control:
 	style.set_corner_radius_all(3)
 	style.set_content_margin_all(12)
 	style.set_border_width_all(2)
-	style.border_color = Color(0.90, 0.68, 0.34) if id == Game.player_class else Color(0.28, 0.29, 0.26)
+	style.border_color = CARD_EDGE
 	card.add_theme_stylebox_override("panel", style)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 8)
@@ -637,6 +642,7 @@ func _class_card(id: String) -> Control:
 	var svc := SubViewportContainer.new()
 	svc.custom_minimum_size = Vector2(210, 300)
 	svc.stretch = true
+	svc.mouse_filter = Control.MOUSE_FILTER_PASS  # so the card knows the mouse is over it
 	box.add_child(svc)
 	var sv := SubViewport.new()
 	sv.own_world_3d = true
@@ -679,6 +685,12 @@ func _class_card(id: String) -> Control:
 	desc.modulate = Color(0.85, 0.88, 0.95)
 	box.add_child(desc)
 	var b := _button(box, "PLAY", _pick_class.bind(id))
+	class_plays[id] = b
+	b.mouse_filter = Control.MOUSE_FILTER_PASS
+	# One highlight, for mouse and keys alike: the card whose button has the focus.
+	card.mouse_entered.connect(b.grab_focus)
+	b.focus_entered.connect(func(): style.border_color = CARD_PICKED)
+	b.focus_exited.connect(func(): style.border_color = CARD_EDGE)
 	b.mouse_entered.connect(func(): Models.play(model, "emote-yes"))
 	b.mouse_exited.connect(func(): Models.play(model, "idle"))
 	return card
