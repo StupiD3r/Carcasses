@@ -2,14 +2,15 @@ extends CanvasLayer
 ## Main menu. Behind it, survivors wait by a campfire on the real island while infected pass by.
 
 const Flame = preload("res://scripts/flame.gd")
+const Save = preload("res://scripts/save_game.gd")
 const DUSK := 0.522
 const AMBER := Color(0.90, 0.68, 0.34)
 const PALE := Color(0.88, 0.87, 0.80)
 
 const KEYS := [
-	["WASD", "Move"], ["Shift", "Sprint"], ["Ctrl", "Dash"], ["Space", "Jump"],
-	["1-4 / Wheel", "Change weapon"], ["Left mouse", "Attack / shoot"], ["Right mouse", "Aim (dash without a gun)"], ["R", "Reload"],
-	["G", "Grenade"], ["X", "Shockwave (full Fury)"], ["E", "Interact / loot"], ["Q", "Eat"],
+	["WASD", "Move"], ["Shift", "Sprint"], ["Ctrl", "Sneak (Arcade: dash)"], ["Space", "Jump"],
+	["1-4 / Wheel", "Change weapon"], ["Left mouse", "Attack / shoot"], ["Right mouse", "Aim (Arcade: dash without a gun)"], ["R", "Reload"],
+	["G", "Grenade"], ["X", "Shockwave (Arcade, full Fury)"], ["E", "Interact / loot"], ["Q", "Eat / drink"],
 	["B", "Build mode"], ["Tab", "Inventory and crafting"], ["Esc", "Pause"],
 ]
 
@@ -19,6 +20,8 @@ var shade: TextureRect
 var dim: ColorRect
 var pages := {}            # name -> Control
 var page := ""
+var survival_button: Button
+var sure := false          # asked once about replacing the saved camp
 var from_pause := false    # settings opened from the pause panel
 var stage: Node3D          # the scene behind the menu
 var cam: Camera3D
@@ -115,10 +118,13 @@ func _build_main() -> void:
 	var v := _page("main", "CARCASSES", 84)
 	_text(v, "Survive the nights", 20, AMBER)
 	_gap(v, 34)
-	_button(v, "Play", _on_play)
+	if not Save.read().is_empty():
+		_button(v, "Continue", _on_continue)
+	survival_button = _button(v, "Survival", _on_survival)
+	_button(v, "Arcade", choose.bind("arcade"))
 	_button(v, "Settings", show_page.bind("settings"))
 	_button(v, "Controls", show_page.bind("controls"))
-	_button(v, "Quit", func(): get_tree().quit())
+	_button(v, "Quit", func(): main.quit_game())
 
 
 func _build_settings() -> void:
@@ -201,6 +207,8 @@ func show_page(id: String) -> void:
 
 func show_main() -> void:
 	from_pause = false
+	sure = false
+	survival_button.text = "Survival"
 	main.hud.visible = false
 	main.hud.select_panel.visible = false
 	show_page("main")
@@ -223,7 +231,29 @@ func back() -> void:
 		show_main()
 
 
-func _on_play() -> void:
+## One camp is kept at a time, so ask before starting over.
+func _on_survival() -> void:
+	if not sure and not Save.read().is_empty():
+		sure = true
+		survival_button.text = "Replace your saved camp?"
+		return
+	choose("survival")
+
+
+## The island has to be rebuilt from the saved seed, so load the scene again.
+func _on_continue() -> void:
+	var data := Save.read()
+	if data.is_empty():
+		return
+	Game.mode = "survival"
+	Game.run_seed = data["seed"]
+	Game.loading = data
+	get_tree().paused = false
+	get_tree().reload_current_scene()
+
+
+func choose(mode: String) -> void:
+	Game.mode = mode
 	show_page("")
 	visible = false
 	main.hud.show_class_select()

@@ -99,6 +99,8 @@ func _world() -> Node:
 
 
 func damage_number(pos: Vector3, amount: float, color: Color = Color.WHITE, big: bool = false) -> void:
+	if Game.survival():
+		return
 	var l := Label3D.new()
 	l.text = str(roundi(amount))
 	l.font = _font

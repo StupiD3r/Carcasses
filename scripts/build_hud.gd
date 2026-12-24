@@ -28,16 +28,16 @@ func _draw() -> void:
 	if player == null or player.dead or player.ui_open or not player.builder.active:
 		return
 	var b = player.builder
-	var n: int = Piece.ORDER.size()
+	var n: int = Piece.order().size()
 	var x0 := size.x * 0.5 - n * CELL * 0.5
 	var y0 := size.y - 200.0
 	for i in n:
-		var id: String = Piece.ORDER[i]
+		var id: String = Piece.order()[i]
 		var r := Rect2(x0 + i * CELL + 2, y0, CELL - 4, CELL - 4)
 		var chosen: bool = i == b.index
 		draw_rect(r, Color(0.20, 0.21, 0.18, 0.92) if chosen else Color(0.06, 0.065, 0.065, 0.8))
 		var ok := Game.can_afford(Piece.DEFS[id]["cost"])
-		draw_texture_rect(Icons.get_model_icon(Piece.DIR + id + ".glb"), r.grow(-6), false, Color(1, 1, 1, 1.0 if ok else 0.35))
+		draw_texture_rect(Icons.get_model_icon(Piece.model_path(id)), r.grow(-6), false, Color(1, 1, 1, 1.0 if ok else 0.35))
 		draw_rect(r, Color(0.85, 0.78, 0.55) if chosen else Color(0.3, 0.32, 0.31), false, 2.0 if chosen else 1.0)
 
 	var id: String = b.kind()

@@ -97,6 +97,19 @@ var pace := 0.0
 var flinch := 0.0
 var bar_time := 0.0
 var bar_trail := 1.0
+# Survival: they only come for you once they have seen or heard you.
+const SIGHT_DAY := 28.0
+const SIGHT_NIGHT := 14.0
+const MEMORY := 6.0          # seconds they keep after you once you're out of sight
+var state := "wander"        # wander | search | chase
+var goal := Vector3.INF      # where a wander or a search is heading
+var notice := 0.0            # 0 to 1, then the chase is on
+var look_cd := 0.0
+var lost := 0.0
+var last_seen := Vector3.ZERO
+var pause := 0.0
+var search_left := 0.0
+var give_up := 0.0
 const IMPACT := 0.333        # seconds into a melee clip when the blow lands
 const BUILD_LAYER := 16
 
@@ -109,6 +122,11 @@ func setup(day: int, kind: String, is_elite: bool = false) -> void:
 	max_hp = (22.0 + day * 12.0) * t["hp"] * (3.0 if elite else 1.0)
 	damage = (8.0 + day * 3.0) * t["dmg"] * (1.3 if elite else 1.0)
 	speed = (3.8 + minf(day * 0.25, 2.4)) * t["speed"] * (1.15 if elite else 1.0)
+	if Game.survival():  # they shamble, and it's their numbers that grow
+		var worse := minf(day - 1, 30.0)
+		max_hp = (34.0 + worse * 2.0) * t["hp"]
+		damage = (11.0 + worse * 0.4) * t["dmg"]
+		speed = (2.3 + worse * 0.02) * t["speed"]
 	gold_drop = maxi(1, roundi((1 + day) * t["gold"] * (4.0 if elite else 1.0)))
 	hp = max_hp
 	radius = 0.42 * s
@@ -346,10 +364,11 @@ func _physics_process(delta: float) -> void:
 		hp_bar.visible = elite or bar_time > 0.0
 
 	var alive_target: bool = target != null and is_instance_valid(target) and not target.dead
+	var hunting := alive_target and _knows(delta)
 	var to := Vector3.ZERO
 	var dist := INF
 	if alive_target:
-		to = target.global_position - global_position
+		to = _goal() - global_position
 		to.y = 0
 		dist = to.length()
 	var dir := to.normalized() if dist > 0.01 and dist != INF else Vector3.ZERO
@@ -358,7 +377,9 @@ func _physics_process(delta: float) -> void:
 	if stun > 0.0:
 		alive_target = false  # stunned: stand still
 		_loop("idle")
-	if alive_target:
+	if alive_target and not hunting:
+		move = _roam(dir, dist, delta)
+	elif alive_target:
 		match type:
 			"colossus":
 				move = _colossus_move(dir, dist, on_floor)
@@ -379,7 +400,7 @@ func _physics_process(delta: float) -> void:
 			_:
 				move = _melee_move(dir, dist, on_floor)
 
-	if alive_target and dir != Vector3.ZERO and not leaping and charge_time <= 0.0 and charge_wind <= 0.0 and telegraph <= 0.0:
+	if hunting and stun <= 0.0 and dir != Vector3.ZERO and not leaping and charge_time <= 0.0 and charge_wind <= 0.0 and telegraph <= 0.0:
 		if dist < radius + 3.0 and siege < 0.5 and not _sees_target():
 			siege = 2.0
 		if siege > 0.0 or flying():
@@ -396,7 +417,7 @@ func _physics_process(delta: float) -> void:
 		drive = move if charge_time > 0.0 else drive.move_toward(move, speed * (3.0 if is_boss() else 5.0) * delta)
 		velocity.x = drive.x + knock.x
 		velocity.z = drive.z + knock.z
-	if not leaping and charge_time <= 0.0 and stun <= 0.0 and dir != Vector3.ZERO:
+	if not leaping and charge_time <= 0.0 and stun <= 0.0 and dir != Vector3.ZERO and (hunting or not alive_target or dist > 2.0):
 		var face := dir
 		if drive.length() > 0.8 and dist > 5.0 and not flying() and not type in ["knight", "spitter"]:
 			face = drive.normalized()  # look where you're going, not through the trees at the player
@@ -416,6 +437,130 @@ func _physics_process(delta: float) -> void:
 		queue_free()
 
 
+# --- Senses (Survival) -----------------------------------------------------
+
+func _goal() -> Vector3:
+	return target.global_position if not Game.survival() or state == "chase" else goal
+
+
+## Look around now and then. True while it knows where you are.
+func _knows(delta: float) -> bool:
+	if not Game.survival():
+		return true
+	if goal == Vector3.INF:
+		goal = global_position
+	look_cd -= delta
+	if look_cd <= 0.0:
+		var step := randf_range(0.2, 0.3)
+		look_cd = step
+		var clear := _spots()
+		if state == "chase":
+			if clear > 0.0:
+				lost = 0.0
+				last_seen = target.global_position
+			else:
+				lost += step
+				if lost > MEMORY:
+					_look_into(last_seen)
+		elif clear > 0.0:
+			notice += (0.35 + clear * 2.0) * step * (2.0 if state == "search" else 1.0)
+			if notice >= 1.0 or global_position.distance_to(target.global_position) < 4.0:
+				_start_chase()
+		else:
+			notice = maxf(notice - step * 0.3, 0.0)
+	return state == "chase"
+
+
+## How plainly it sees you: 0 is not at all, 1 is right in front of it.
+func _spots() -> float:
+	var to: Vector3 = target.global_position - global_position
+	var reach := SIGHT_NIGHT if get_tree().current_scene.is_night else SIGHT_DAY
+	if target.sneaking:
+		reach *= 0.5
+	var d := to.length()
+	if d > reach:
+		return 0.0
+	to.y = 0.0
+	if d > (0.9 if target.sneaking else 2.0) and to.normalized().dot(-global_transform.basis.z) < 0.25:
+		return 0.0  # behind it, or well off to the side
+	var eyes := global_position + Vector3(0, height * 0.9, 0)
+	var you: Vector3 = target.global_position + Vector3(0, 0.7 if target.sneaking else 1.4, 0)
+	var q := PhysicsRayQueryParameters3D.create(eyes, you, 1 | BUILD_LAYER)
+	if not get_world_3d().direct_space_state.intersect_ray(q).is_empty():
+		return 0.0
+	return 1.0 - d / reach
+
+
+## Something made a noise. `yours` is false for sounds that don't give you away, like others at a wall.
+func hear(at: Vector3, yours := true) -> void:
+	if state == "chase":
+		if yours:
+			lost = 0.0
+			last_seen = at
+		return
+	var off := global_position.distance_to(at) * 0.12  # the further off, the vaguer
+	_look_into(at + Vector3(randf_range(-off, off), 0, randf_range(-off, off)))
+
+
+func _look_into(at: Vector3) -> void:
+	_forget_way()
+	state = "search"
+	goal = at
+	notice = minf(notice, 0.5)
+	search_left = randf_range(7.0, 12.0)
+	give_up = 12.0 + global_position.distance_to(at) / speed * 2.0
+
+
+func _start_chase() -> void:
+	if state == "chase":
+		return
+	_forget_way()
+	state = "chase"
+	notice = 1.0
+	lost = 0.0
+	last_seen = target.global_position
+	Game.noise(global_position, 9.0, false)  # its groan stirs those around it
+
+
+func _forget_way() -> void:
+	route = PackedVector2Array()
+	stall_time = 0.0
+	closest = INF
+	siege = 0.0
+
+
+func _wander_on() -> void:
+	_forget_way()
+	state = "wander"
+	pause = randf_range(3.0, 12.0)
+	var island = get_tree().current_scene.island
+	for i in 6:
+		var at := global_position + Vector3(randf_range(-14, 14), 0, randf_range(-14, 14))
+		if island.height_at(at.x, at.z) > 0.8:
+			goal = at
+			return
+	goal = global_position
+
+
+## Shuffle about, or go and see what that noise was.
+func _roam(dir: Vector3, dist: float, delta: float) -> Vector3:
+	if state == "search":
+		give_up -= delta
+		if dist < 2.0:
+			search_left -= delta
+			rotation.y += delta * 0.9 * strafe_dir  # looking round
+		if search_left <= 0.0 or give_up <= 0.0:
+			_wander_on()
+		return dir * speed * 0.85 if dist >= 2.0 else Vector3.ZERO
+	if pause > 0.0:
+		pause -= delta
+		return Vector3.ZERO
+	if dist < 1.2:
+		_wander_on()
+		return Vector3.ZERO
+	return dir * speed * 0.45
+
+
 ## Only hop up things low enough to land on, not against walls and trunks.
 func _can_hop(move: Vector3) -> bool:
 	var ball := SphereShape3D.new()
@@ -431,7 +576,8 @@ func _can_hop(move: Vector3) -> bool:
 ## Turn `move` towards the clearest way around trees, rocks and camps.
 func _steer(move: Vector3, dist: float, delta: float) -> Vector3:
 	steer_hold -= delta
-	var to: Vector3 = target.global_position - global_position
+	var at := _goal()
+	var to: Vector3 = at - global_position
 	var chasing := move.x * to.x + move.z * to.z > 0.0
 	if not chasing:
 		route = PackedVector2Array()
@@ -447,15 +593,18 @@ func _steer(move: Vector3, dist: float, delta: float) -> Vector3:
 		stall_time = 0.0
 	stall_time += delta
 	if stall_time > 1.2 and siege <= 0.0:
-		var found = get_tree().current_scene.island.find_route(global_position, target.global_position, radius)
+		if Game.survival() and state == "wander":  # not worth going round for
+			_wander_on()
+			return Vector3.ZERO
+		var found = get_tree().current_scene.island.find_route(global_position, at, radius)
 		if found != null:  # null: another enemy is planning this frame
 			route = found
 			route_time = 6.0
 			stall_time = 0.0
 			closest = dist
-			var goal := Vector2(target.global_position.x, target.global_position.z)
-			if dist < 21.0 and (route.is_empty() or route[-1].distance_to(goal) > 1.5 + radius) \
-					and not get_tree().get_nodes_in_group("building").is_empty():
+			var there := Vector2(at.x, at.z)
+			if dist < 21.0 and (route.is_empty() or route[-1].distance_to(there) > 1.5 + radius) \
+					and (not Game.survival() or state == "chase") and not get_tree().get_nodes_in_group("building").is_empty():
 				siege = 7.0  # no way in: go through the wall
 				route = PackedVector2Array()
 
@@ -478,7 +627,7 @@ func _follow_route(delta: float) -> Vector3:
 			if _clearance(Vector3(way.x, 0, way.y).normalized(), way.length()) > 0.98:
 				route = route.slice(i)
 				break
-		var to: Vector3 = target.global_position - global_position
+		var to := _goal() - global_position
 		to.y = 0.0
 		if to.length() < 9.0 and _clearance(to.normalized(), maxf(to.length() - radius - 0.4, 0.1)) > 0.98:
 			route_time = 0.0  # nothing in the way any more
@@ -488,7 +637,7 @@ func _follow_route(delta: float) -> Vector3:
 	if route.is_empty() or route_time <= 0.0 or here.distance_to(route[0]) > 5.0:
 		route = PackedVector2Array()
 		steer_cd = 0.0
-		return target.global_position.direction_to(global_position) * Vector3(-1, 0, -1)
+		return _goal().direction_to(global_position) * Vector3(-1, 0, -1)
 	var d := (route[0] - here).normalized()
 	return Vector3(d.x, 0, d.y)
 
@@ -770,8 +919,8 @@ func _target_level() -> bool:
 func _tick_fuse(delta: float) -> void:
 	fuse -= delta
 	if fuse < 0.0:
+		hp = 0.0  # dead before the blast, so a carrier it sets off can't set this one off again
 		explode(4.5, damage)
-		hp = 0.0
 		queue_free()
 
 
@@ -834,6 +983,8 @@ func take_damage(amount: float, push: Vector3, crit: bool = false, is_burn: bool
 	if stun > 0.0:
 		amount *= 1.5
 	hp -= amount
+	if Game.survival() and push.length() > 0.01 and hp > 0.0 and target and is_instance_valid(target):
+		_start_chase()
 	push.y = 0
 	if push.length() > 0.01:
 		var push_force := 8.0
@@ -879,7 +1030,8 @@ func _die() -> void:
 	elif randf() < 0.1:
 		health = 8
 	var world := get_tree().current_scene if get_tree().current_scene else get_parent()
-	Pickup.drop(world, center, gold, health)
+	if not Game.survival():
+		Pickup.drop(world, center, gold, health)
 	if is_boss():
 		LootContainer.spawn_bag(world, center, "%s's hoard" % display_name(), "boss")
 	elif elite:

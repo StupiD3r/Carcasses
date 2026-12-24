@@ -149,6 +149,7 @@ func spread() -> float:
 
 func fire() -> void:
 	item.rounds -= 1
+	Game.noise(player.global_position, stats["noise"])
 	var cam: Camera3D = player.cam
 	var basis := cam.global_transform.basis
 	var s := spread() * sqrt(randf())

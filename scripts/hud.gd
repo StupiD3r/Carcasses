@@ -38,6 +38,24 @@ var marker_root: Control
 var markers: Array[Label] = []
 const MARKER_RANGE := 75.0
 const MAX_MARKERS := 8
+const HELP := {
+	"arcade": "WASD move   Shift sprint   Ctrl dash   Space jump   1-4 weapon   LMB attack   RMB aim   R reload   G grenade   X shockwave   E interact   Q eat   B build   TAB inventory",
+	"survival": "WASD move   Shift sprint   Ctrl sneak   Space jump   1-4 weapon   LMB attack   RMB aim   R reload   G grenade   E interact   Q eat / drink   B build   TAB inventory",
+}
+const HINTS := {
+	"arcade": "Survive the nights. A boss rises every 3rd night. Chests and totems give stacking power-ups.",
+	"survival": "Stay fed, watered and rested, and build a camp to come home to. You have one life.",
+}
+var needs_box: VBoxContainer
+var seen_label: Label         # do the infected know you're here?
+var need_bars := {}           # need -> [bar, label]
+var arcade_only: Array[Control] = []
+var help_label: Label
+var hint_label: Label
+var class_descs := {}         # class -> Label
+var new_run_button: Button
+var fade: ColorRect
+var fading := false
 
 
 func _ready() -> void:
@@ -72,6 +90,21 @@ func _ready() -> void:
 	bars.add_child(stamina_bar)
 	dash_bar = _bar(Color(0.55, 0.85, 1.0), Vector2(120, 6))
 	bars.add_child(dash_bar)
+	needs_box = VBoxContainer.new()
+	bars.add_child(needs_box)
+	for n in [["food", "Food", Color(0.78, 0.55, 0.28)], ["water", "Water", Color(0.35, 0.62, 0.85)], ["rest", "Rest", Color(0.62, 0.58, 0.78)]]:
+		var row := HBoxContainer.new()
+		needs_box.add_child(row)
+		var name_l := _label(14)
+		name_l.text = n[1]
+		name_l.custom_minimum_size.x = 64
+		row.add_child(name_l)
+		var b := _bar(n[2], Vector2(160, 10))
+		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(b)
+		need_bars[n[0]] = [b, name_l]
+	seen_label = _label(16)
+	needs_box.add_child(seen_label)
 
 	# Fury meter, bottom centre.
 	fury_bar = _bar(Color(0.7, 0.4, 1.0), Vector2(360, 14))
@@ -97,6 +130,7 @@ func _ready() -> void:
 	bars.add_child(pu_title)
 	powerup_box = VBoxContainer.new()
 	bars.add_child(powerup_box)
+	arcade_only.assign([dash_bar, fury_bar, fury_label, pu_title, powerup_box])
 
 	# Top-right: clock.
 	clock_label = _label(22)
@@ -171,11 +205,17 @@ func _ready() -> void:
 
 	# Bottom: controls help.
 	var help := _label(14)
-	help.text = "WASD move   Shift sprint   Ctrl dash   Space jump   1-4 weapon   LMB attack   RMB aim   R reload   G grenade   X shockwave   E interact   Q eat   B build   TAB inventory"
+	help_label = help
 	help.modulate = Color(1, 1, 1, 0.7)
 	help.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	help.position = Vector2(20, -34)
 	root.add_child(help)
+
+	fade = ColorRect.new()  # falling asleep
+	fade.color = Color(0, 0, 0, 0)
+	fade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(fade)
 
 	inventory = InventoryUI.new()
 	inventory.player = player
@@ -183,10 +223,10 @@ func _ready() -> void:
 	Game.open_loot.connect(open_inventory)
 	pause_panel = _panel(root, "Paused")
 	_button(pause_panel.get_child(0), "Resume", _toggle_pause)
-	_button(pause_panel.get_child(0), "New run", func(): main.restart())
+	new_run_button = _button(pause_panel.get_child(0), "New run", func(): main.restart())
 	_button(pause_panel.get_child(0), "Settings", func(): main.menu.open_from_pause())
 	_button(pause_panel.get_child(0), "Main menu", func(): main.to_menu())
-	_button(pause_panel.get_child(0), "Quit", func(): get_tree().quit())
+	_button(pause_panel.get_child(0), "Quit", func(): main.quit_game())
 	death_panel = _panel(root, "You died")
 	death_label = _label(20)
 	death_panel.get_child(0).add_child(death_label)
@@ -211,6 +251,17 @@ func _ready() -> void:
 	_on_combo(0)
 	_refresh_inventory()
 	_refresh_powerups()
+	_show_mode()
+
+
+## Only what this mode uses.
+func _show_mode() -> void:
+	var s := Game.survival()
+	for c in arcade_only:
+		c.visible = not s
+	needs_box.visible = s
+	new_run_button.visible = not s  # one saved camp: leave it by the menu, or by dying
+	help_label.text = HELP[Game.mode]
 
 
 const UI := "res://assets/kenney/ui/"
@@ -321,6 +372,14 @@ func _process(_delta: float) -> void:
 	dash_bar.value = player.dash_ready()
 	dash_bar.modulate.a = 1.0 if dash_bar.value >= 1.0 else 0.5
 
+	if Game.survival():
+		_show_seen()
+		for k in need_bars:
+			var v: float = Game.needs.get(k)
+			var low: bool = v < Game.Needs.LOW
+			need_bars[k][0].value = v
+			need_bars[k][1].modulate = Color(1, 0.5, 0.35, 0.7 + 0.3 * sin(Time.get_ticks_msec() * 0.006)) if low else Color(0.85, 0.85, 0.82)
+
 	fury_bar.value = Game.fury
 	if Game.fury >= Game.FURY_MAX:
 		fury_label.text = "FURY READY  [X]"
@@ -345,7 +404,9 @@ func _process(_delta: float) -> void:
 
 	var secs := int(main.time_to_next_phase())
 	if main.is_night:
-		clock_label.text = "Night %d\nDawn in %d:%02d   Enemies: %d" % [Game.day, secs / 60, secs % 60, main.enemies.get_child_count()]
+		clock_label.text = "Night %d\nDawn in %d:%02d" % [Game.day, secs / 60, secs % 60]
+		if not Game.survival():
+			clock_label.text += "   Enemies: %d" % main.enemies.get_child_count()
 		clock_label.modulate = Color(0.75, 0.8, 1.0)
 	else:
 		clock_label.text = "Day %d\nNightfall in %d:%02d" % [Game.day, secs / 60, secs % 60]
@@ -353,6 +414,20 @@ func _process(_delta: float) -> void:
 
 	prompt_label.text = player.get_aim_prompt() if not inventory.visible and player.gun.aim < 0.5 else ""
 	_update_markers()
+
+
+func _show_seen() -> void:
+	var worst := 0
+	for e in main.enemies.get_children():
+		if e.hp <= 0.0:
+			continue
+		if e.state == "chase":
+			worst = 2
+			break
+		if e.notice > 0.1 or (e.state == "search" and e.global_position.distance_to(player.global_position) < 30.0):
+			worst = 1
+	seen_label.text = ("Sneaking  ·  " if player.sneaking else "") + ["Unseen", "Something stirs", "Hunted"][worst]
+	seen_label.modulate = [Color(0.6, 0.72, 0.6), Color(1, 0.82, 0.45), Color(1, 0.4, 0.3)][worst]
 
 
 func _update_markers() -> void:
@@ -389,7 +464,7 @@ func _update_markers() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if player == null or player.dead or choosing():
+	if player == null or player.dead or choosing() or fading:
 		return
 	if event.is_action_pressed("craft") and not pause_panel.visible:
 		if inventory.visible:
@@ -407,7 +482,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## Open the inventory, optionally with something to loot beside it.
 func open_inventory(container = null) -> void:
-	if player == null or player.dead or choosing() or pause_panel.visible:
+	if player == null or player.dead or choosing() or fading or pause_panel.visible:
 		return
 	inventory.open(container)
 	player.ui_open = true
@@ -418,6 +493,22 @@ func close_inventory() -> void:
 	inventory.close()
 	player.ui_open = false
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+## Close your eyes, do something unseen, and open them again.
+func fade_out(during: Callable) -> void:
+	if fading:
+		return
+	fading = true
+	player.ui_open = true
+	var t := create_tween()
+	t.tween_property(fade, "color:a", 1.0, 0.7)
+	t.tween_callback(during)
+	t.tween_interval(0.8)
+	t.tween_callback(func():
+		fading = false
+		player.ui_open = false)
+	t.tween_property(fade, "color:a", 0.0, 1.0)
 
 
 func _toggle_pause() -> void:
@@ -499,7 +590,7 @@ func _build_class_select(root: Control) -> void:
 		row.add_child(_class_card(id))
 
 	var hint := _label(14)
-	hint.text = "Survive the nights. A boss rises every 3rd night. Chests and totems give stacking power-ups."
+	hint_label = hint
 	hint.modulate = Color(1, 1, 1, 0.7)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(hint)
@@ -520,6 +611,9 @@ func choosing() -> bool:
 
 func show_class_select() -> void:
 	visible = false
+	hint_label.text = HINTS[Game.mode]
+	for id in class_descs:
+		class_descs[id].text = Game.CLASSES[id]["survival" if Game.survival() else "desc"]
 	select_panel.visible = true
 
 
@@ -577,6 +671,7 @@ func _class_card(id: String) -> Control:
 	desc.add_theme_font_override("font", ThemeDB.fallback_font)
 	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	desc.text = info["desc"]
+	class_descs[id] = desc
 	desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	desc.custom_minimum_size = Vector2(210, 70)
 	desc.modulate = Color(0.85, 0.88, 0.95)
@@ -587,19 +682,32 @@ func _class_card(id: String) -> Control:
 	return card
 
 
-func _pick_class(id: String) -> void:
-	Game.apply_class(id)
+## Out of the menus and into the world.
+func start_run() -> void:
 	main.menu.leave()
+	_show_mode()
 	select_panel.visible = false
 	for p in previews:
 		p.get_parent().get_parent().queue_free()
 	previews.clear()
 	get_tree().paused = false
-	player.health = Game.max_health()
 	player.ui_open = false
-	player._refresh_hand(true)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _pick_class(id: String) -> void:
+	Game.apply_class(id)
+	start_run()
+	player.health = Game.max_health()
+	player._refresh_hand(true)
 	Game.say("You are the %s. Day 1 begins!" % Game.CLASSES[id]["name"], Color(1, 0.9, 0.5))
+	if Game.survival():
+		main.begin_survival()
+		Game.say("Search crates and barrels for food, water and scrap.", Color(1, 0.95, 0.7))
+		Game.say("Press B to build. A Rain Barrel gives water, a Campfire cooks fish.", Color(1, 0.95, 0.7))
+		Game.say("Make a Bed behind walls and under a roof before nightfall.", Color(1, 0.95, 0.7))
+		Game.say("The infected hunt by sight and sound. Hold Ctrl to sneak.", Color(1, 0.95, 0.7))
+		return
 	Game.say("Chop trees for wood, then press TAB for inventory and crafting.", Color(1, 0.95, 0.7))
 	Game.say("Press B to build walls and shelter before nightfall.", Color(1, 0.95, 0.7))
 	Game.say("Search crates and barrels for gear.", Color(1, 0.95, 0.7))
@@ -608,5 +716,8 @@ func _pick_class(id: String) -> void:
 
 func show_death(days: int) -> void:
 	inventory.close()
-	death_label.text = "You lasted until day %d.\nKills: %d   Best combo: x%d\nChests opened: %d" % [days, Game.kills, Game.best_combo, Game.chests_opened]
+	if Game.survival():
+		death_label.text = "You survived until day %d.\nInfected killed: %d\nYour camp is lost." % [days, Game.kills]
+	else:
+		death_label.text = "You lasted until day %d.\nKills: %d   Best combo: x%d\nChests opened: %d" % [days, Game.kills, Game.best_combo, Game.chests_opened]
 	death_panel.visible = true

@@ -35,7 +35,8 @@ func _physics_process(delta: float) -> void:
 		velocity.y -= 9.0 * dt
 		var from := global_position
 		global_position += velocity * dt
-		if not get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, global_position, 16)).is_empty():
+		# Scenery and buildings stop it.
+		if not get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, global_position, 1 | 16)).is_empty():
 			Fx.burst(from, Color(0.5, 0.4, 0.28), 5, 2.5, 0.06)
 			queue_free()
 			return

@@ -46,8 +46,16 @@ const DEFS := {
 		"boxes": [[Vector3(1.2, 0.5, 1.2), Vector3(0, 0.25, 0), 0.0]], "desc": "Light, and slowly heals you nearby."},
 	"chest": {"name": "Storage Chest", "cost": {"wood": 5, "scrap": 1}, "hp": 120.0, "mid": Vector3(0, 0.4, 0), "points": [],
 		"boxes": [[Vector3(1.45, 0.8, 0.95), Vector3(0, 0.4, 0), 0.0]], "desc": "Keeps 48 cells of loot."},
+	"bed": {"name": "Bed", "cost": {"wood": 10, "scrap": 2}, "hp": 100.0, "mid": Vector3(0, 0.3, 0), "points": [],
+		"boxes": [[Vector3(1.05, 0.5, 2.05), Vector3(0, 0.25, 0), 0.0]], "desc": "Sleep here. Safest behind walls and under a roof."},
+	"barrel": {"name": "Rain Barrel", "cost": {"wood": 6, "scrap": 2}, "hp": 90.0, "mid": Vector3(0, 0.45, 0), "points": [],
+		"boxes": [[Vector3(0.78, 0.95, 0.78), Vector3(0, 0.475, 0), 0.0]], "desc": "Slowly fills with drinking water. Needs open sky."},
 }
 const ORDER := ["floor", "wall", "window", "doorway", "gable", "roof", "stairs", "pillar", "palisade", "spikes", "campfire", "chest"]
+
+const SURVIVAL_ORDER := ["bed", "barrel"]
+const WATER_MAX := 6.0
+const WATER_TIME := 110.0  # seconds to collect one drink
 
 var id := "wall"
 var hp := 100.0
@@ -64,6 +72,7 @@ var is_open := false
 var title := "Storage Chest"
 var grid = null
 var is_bag := false
+var water := 1.0            # drinks in a rain barrel
 # Fire and spikes
 var flame: Node3D
 var tick := 0.0
@@ -79,6 +88,15 @@ class Leaf extends StaticBody3D:
 	func take_damage(a: float) -> void: piece.take_damage(a)
 
 
+## What can be built in this mode.
+static func order() -> Array:
+	return ORDER + SURVIVAL_ORDER if Game.survival() else ORDER
+
+
+static func model_path(kind: String) -> String:
+	return DIR + kind + (".tscn" if kind in SURVIVAL_ORDER else ".glb")
+
+
 func _ready() -> void:
 	add_to_group("building")
 	var d: Dictionary = DEFS[id]
@@ -86,7 +104,7 @@ func _ready() -> void:
 	hp = max_hp
 	collision_layer = 8 if d.get("soft", false) else LAYER  # soft things don't block the way
 	collision_mask = 0
-	visual = Models.spawn(DIR + id + ".glb")
+	visual = Models.spawn(model_path(id))
 	add_child(visual)
 	for s in shapes(id):
 		add_child(s)
@@ -126,6 +144,7 @@ func take_damage(amount: float) -> void:
 	if gone:
 		return
 	hp -= amount
+	Game.noise(global_position, 14.0, false)
 	Fx.burst(middle(), Color(0.45, 0.35, 0.24), 7, 3.5, 0.09)
 	Fx.sound("hit", -8.0, randf_range(0.5, 0.62))
 	var t := create_tween()
@@ -233,14 +252,53 @@ func get_prompt() -> String:
 	match id:
 		"doorway": return ("[E] Close door" if is_open else "[E] Open door") + worn
 		"chest": return "[E] Open Storage Chest" + worn
+		"bed": return "[E] Sleep" + worn
+		"barrel":
+			var sky := "" if _open_sky() else "   covered, not filling"
+			if water < 1.0:
+				return "Rain Barrel   empty" + sky + worn
+			return "[E] %s   %d / %d%s%s" % ["Drink" if Game.needs.water < 75.0 else "Fill a bottle", water, WATER_MAX, sky, worn]
+		"campfire":
+			if Game.survival():
+				return "[E] Cook" + worn
 	return "%s%s   (B to repair)" % [DEFS[id]["name"], worn] if worn != "" else ""
 
 
 func interact(_player: Node) -> void:
 	if id == "doorway":
 		_swing_door()
-	elif id == "chest":
+	elif id == "chest" or (id == "campfire" and Game.survival()):
 		Game.open_loot.emit(self)
+	elif id == "bed":
+		get_tree().current_scene.sleep(self)
+	elif id == "barrel":
+		_take_water()
+
+
+func _take_water() -> void:
+	if water < 1.0:
+		Game.say("It's empty. Wait for it to fill.", Color(1, 0.6, 0.5))
+		return
+	if Game.needs.water < 75.0:
+		Game.needs.eat({"water": 35.0})
+		Game.say("You drink from the barrel", Color(0.7, 0.88, 1.0))
+	elif Game.has_room("water", 1):
+		Game.add_item("water", 1)
+	else:
+		Game.say("No room for a bottle", Color(1, 0.6, 0.5))
+		return
+	water -= 1.0
+
+
+func _open_sky() -> bool:
+	var from := global_position + Vector3(0, 1.1, 0)
+	return get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + Vector3(0, 12, 0), LAYER)).is_empty()
+
+
+## Catch up on time you slept through.
+func pass_time(seconds: float) -> void:
+	if id == "barrel" and _open_sky():
+		water = minf(water + seconds / WATER_TIME, WATER_MAX)
 
 
 func is_empty() -> bool:
@@ -268,8 +326,15 @@ func _hang_door() -> void:
 	door = leaf
 
 
+## Straight to open or closed, for a loaded save.
+func set_door(open: bool) -> void:
+	is_open = open
+	door.rotation.y = 1.75 if open else 0.0
+
+
 func _swing_door() -> void:
 	is_open = not is_open
+	Game.noise(global_position, 6.0)
 	Fx.sound("mag_out", -4.0, 0.5)
 	var body := door as StaticBody3D
 	body.collision_layer = 0  # don't shove anyone while it moves
@@ -288,7 +353,15 @@ func _physics_process(delta: float) -> void:
 	if flame:
 		var p = get_tree().get_first_node_in_group("player")
 		if p and not p.dead and p.global_position.distance_to(global_position) < 4.5:
-			p.heal(2.0 * delta)
+			p.heal((0.4 if Game.survival() else 2.0) * delta)
+	elif id == "barrel":
+		tick -= delta
+		if tick <= 0.0:
+			tick = 1.0
+			pass_time(1.0)
+			var pool: Node3D = visual.find_child("water", true, false)
+			pool.visible = water >= 1.0
+			pool.position.y = lerpf(0.62, 0.9, water / WATER_MAX)
 	elif id == "spikes":
 		tick -= delta
 		if tick <= 0.0:

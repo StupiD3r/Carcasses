@@ -61,7 +61,7 @@ static func fill(g, kind: String) -> void:
 	var k: Array = Data.LOOT_KINDS[kind]
 	for i in randi_range(k[0], k[1]):
 		var gear: bool = randf() < k[2]
-		var table: Array = Data.LOOT_GEAR if gear else Data.LOOT
+		var table: Array = Data.LOOT_GEAR if gear else (Data.LOOT + Data.LOOT_SURVIVAL if Game.survival() else Data.LOOT)
 		var total := 0
 		for e in table:
 			total += e[1]

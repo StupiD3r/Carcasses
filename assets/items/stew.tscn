@@ -1,0 +1,75 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="m1"]
+albedo_color = Color(0.38, 0.27, 0.17, 1)
+roughness = 0.9
+
+[sub_resource type="CylinderMesh" id="s1"]
+material = SubResource("m1")
+top_radius = 0.1
+bottom_radius = 0.055
+height = 0.075
+radial_segments = 18
+
+[sub_resource type="StandardMaterial3D" id="m2"]
+albedo_color = Color(0.5, 0.25, 0.1, 1)
+roughness = 0.3
+
+[sub_resource type="CylinderMesh" id="s2"]
+material = SubResource("m2")
+top_radius = 0.088
+bottom_radius = 0.088
+height = 0.006
+radial_segments = 18
+
+[sub_resource type="StandardMaterial3D" id="m3"]
+albedo_color = Color(0.75, 0.68, 0.55, 1)
+roughness = 0.8
+
+[sub_resource type="BoxMesh" id="s3"]
+material = SubResource("m3")
+size = Vector3(0.055, 0.02, 0.035)
+
+[sub_resource type="StandardMaterial3D" id="m4"]
+albedo_color = Color(0.5, 0.1, 0.12, 1)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="s4"]
+material = SubResource("m4")
+radius = 0.014
+height = 0.028
+radial_segments = 8
+rings = 5
+
+[sub_resource type="StandardMaterial3D" id="m5"]
+albedo_color = Color(0.5, 0.1, 0.12, 1)
+roughness = 0.4
+
+[sub_resource type="SphereMesh" id="s5"]
+material = SubResource("m5")
+radius = 0.014
+height = 0.028
+radial_segments = 8
+rings = 5
+
+[node name="stew" type="Node3D"]
+
+[node name="bowl" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.0375, 0)
+mesh = SubResource("s1")
+
+[node name="broth" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.077, 0)
+mesh = SubResource("s2")
+
+[node name="fish" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.02, 0.084, 0.01)
+mesh = SubResource("s3")
+
+[node name="berry_a" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.04, 0.084, 0.02)
+mesh = SubResource("s4")
+
+[node name="berry_b" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.025, 0.084, -0.04)
+mesh = SubResource("s5")

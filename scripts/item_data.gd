@@ -30,14 +30,21 @@ static func _build() -> Dictionary:
 		"scrap": {"name": "Iron Scrap", "size": Vector2i(1, 1), "stack": 12, "weight": 0.35, "color": C_MAT,
 			"model": ITEMS + "scrap.glb", "yaw": 0, "rot": Vector3(0.1, 0.15, 0), "desc": "Looted from crates and enemies. Makes armor and bags."},
 		"berry": {"name": "Berries", "size": Vector2i(1, 1), "stack": 10, "weight": 0.05, "color": C_FOOD,
-			"model": ITEMS + "berry.glb", "yaw": 0, "rot": Vector3(0, 0, 0), "use": {"heal": 15.0}, "desc": "Heals 15."},
+			"model": ITEMS + "berry.glb", "yaw": 0, "rot": Vector3(0, 0, 0), "use": {"heal": 15.0}, "eat": {"food": 12.0, "water": 6.0}, "desc": "Heals 15."},
 		"fish": {"name": "Fish", "size": Vector2i(2, 1), "stack": 3, "weight": 0.5, "color": C_FOOD,
-			"model": ITEMS + "fish.glb", "yaw": -1.5708, "rot": Vector3(0.05, 0, 0), "use": {"heal": 35.0}, "desc": "Heals 35."},
+			"model": ITEMS + "fish.glb", "yaw": -1.5708, "rot": Vector3(0.05, 0, 0), "use": {"heal": 35.0}, "eat": {"food": 18.0, "health": -5.0}, "desc": "Heals 35."},
 		"tonic": {"name": "Tonic", "size": Vector2i(1, 2), "stack": 1, "weight": 0.6, "color": C_FOOD,
 			"model": ITEMS + "tonic.glb", "yaw": 0, "rot": Vector3(0.12, 0, 0), "use": {"heal": 80.0}, "desc": "Heals 80."},
 		"grog": {"name": "Grog", "size": Vector2i(1, 1), "stack": 1, "weight": 0.5, "color": C_FOOD,
 			"model": ITEMS + "grog.glb", "yaw": 0, "rot": Vector3(0.4, -0.25, 0), "use": {"stamina": 999.0, "fury": 35.0},
 			"desc": "Refills stamina and gives 35 Fury."},
+		# Only found in Survival. `eat` is what food does there.
+		"water": {"name": "Clean Water", "size": Vector2i(1, 1), "stack": 4, "weight": 0.5, "color": C_FOOD,
+			"model": ITEMS + "water.tscn", "yaw": 0, "rot": Vector3(0.12, 0, 0), "use": {}, "eat": {"water": 35.0}, "desc": "Collect it with a Rain Barrel."},
+		"fish_cooked": {"name": "Grilled Fish", "size": Vector2i(2, 1), "stack": 3, "weight": 0.4, "color": C_FOOD,
+			"model": ITEMS + "fish_cooked.tscn", "yaw": 0, "rot": Vector3(0.1, 0, 0), "use": {}, "eat": {"food": 45.0}, "desc": "Cooked at a campfire."},
+		"stew": {"name": "Fish Stew", "size": Vector2i(1, 1), "stack": 2, "weight": 0.7, "color": C_FOOD,
+			"model": ITEMS + "stew.tscn", "yaw": 0, "rot": Vector3(0.6, 0, 0), "use": {}, "eat": {"food": 70.0, "water": 30.0, "health": 10.0}, "desc": "A proper meal, cooked at a campfire."},
 		"cap": {"name": "Fur Cap", "size": Vector2i(2, 2), "weight": 1.0, "color": C_MAT, "slot": "head", "armor": 0.05,
 			"model": ITEMS + "cap.glb", "yaw": 0, "rot": Vector3(0.12, 0.5, 0), "desc": "5% less damage taken."},
 		"helmet": {"name": "Iron Helmet", "size": Vector2i(2, 2), "weight": 2.5, "color": C_GEAR, "slot": "head", "armor": 0.1,
@@ -59,19 +66,19 @@ static func _build() -> Dictionary:
 	# grip; `hip` and `aim_z` place the gun in view; `to_mag` moves the left hand to the magazine.
 	d["ak"] = {"name": "AK", "size": Vector2i(4, 2), "weight": 3.6, "color": C_GEAR, "slot": "gun", "tier": 1,
 		"model": GUNS + "ak.glb", "rot": Vector3(0, -PI / 2, 0), "desc": "Automatic rifle. Hits hard, kicks hard. Key 3.",
-		"gun": {"damage": 15.0, "rate": 9.0, "mag": 30, "ammo": "ammo_762", "auto": true, "reload": 2.3,
+		"gun": {"damage": 15.0, "rate": 9.0, "mag": 30, "ammo": "ammo_762", "auto": true, "reload": 2.3, "noise": 70.0,
 			"spread": 0.032, "aim_spread": 0.0035, "bloom": 0.008, "kick": 0.022, "sound": "shot_ak", "arms": GUNS + "arms_ak.glb",
 			"sight": 0.1105, "muzzle": Vector3(0, 0.033, -0.67), "hip": Vector3(0.115, -0.165, -0.30), "aim_z": -0.27,
 			"to_mag": Vector3(0, -0.10, 0.16)}}
 	d["carbine"] = {"name": "Carbine", "size": Vector2i(4, 2), "weight": 3.1, "color": C_RARE, "slot": "gun", "tier": 1,
 		"model": GUNS + "carbine.glb", "rot": Vector3(0, -PI / 2, 0), "desc": "Automatic rifle with a red dot. Fast and steady. Key 3.",
-		"gun": {"damage": 11.5, "rate": 12.0, "mag": 30, "ammo": "ammo_556", "auto": true, "reload": 2.0,
+		"gun": {"damage": 11.5, "rate": 12.0, "mag": 30, "ammo": "ammo_556", "auto": true, "reload": 2.0, "noise": 60.0,
 			"spread": 0.026, "aim_spread": 0.002, "bloom": 0.005, "kick": 0.013, "sound": "shot_carbine", "arms": GUNS + "arms_carbine.glb",
 			"sight": 0.1155, "muzzle": Vector3(0, 0.05, -0.58), "hip": Vector3(0.115, -0.17, -0.30), "aim_z": -0.24,
 			"to_mag": Vector3(0, -0.10, 0.09)}}
 	d["pistol"] = {"name": "Pistol", "size": Vector2i(2, 1), "weight": 0.9, "color": C_GEAR, "slot": "pistol", "tier": 1,
 		"model": GUNS + "pistol.glb", "rot": Vector3(0, -PI / 2, 0), "desc": "Sidearm. One shot per click. Key 4.",
-		"gun": {"damage": 14.0, "rate": 7.0, "mag": 15, "ammo": "ammo_9", "auto": false, "reload": 1.4,
+		"gun": {"damage": 14.0, "rate": 7.0, "mag": 15, "ammo": "ammo_9", "auto": false, "reload": 1.4, "noise": 45.0,
 			"spread": 0.020, "aim_spread": 0.003, "bloom": 0.010, "kick": 0.020, "sound": "shot_pistol", "arms": GUNS + "arms_pistol.glb",
 			"sight": 0.0580, "muzzle": Vector3(0, 0.037, -0.125), "hip": Vector3(0.10, -0.145, -0.42), "aim_z": -0.42,
 			"to_mag": Vector3(0, -0.05, 0.02)}}
@@ -115,6 +122,7 @@ const LOOT := [
 	["berry", 8, 2, 5], ["fish", 8, 1, 2], ["tonic", 5, 1, 1], ["grog", 4, 1, 1],
 	["ammo_9", 10, 10, 24], ["ammo_762", 8, 8, 22], ["ammo_556", 8, 10, 24], ["grenade", 4, 1, 2],
 ]
+const LOOT_SURVIVAL := [["water", 18, 1, 3], ["fish", 12, 1, 3], ["berry", 6, 3, 6]]  # on top of LOOT, in Survival
 const LOOT_GEAR := [
 	["cap", 5], ["hide", 5], ["rig", 5], ["hiker", 3], ["helmet", 2], ["plate", 1], ["expedition", 1],
 	["sword_1", 3], ["bow_1", 3], ["pickaxe_1", 3], ["sword_2", 2], ["bow_2", 2], ["pickaxe_2", 2],

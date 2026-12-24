@@ -1,0 +1,63 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="m1"]
+albedo_color = Color(0.3, 0.48, 0.56, 1)
+roughness = 0.15
+
+[sub_resource type="CylinderMesh" id="s1"]
+material = SubResource("m1")
+top_radius = 0.045
+bottom_radius = 0.048
+height = 0.17
+radial_segments = 14
+
+[sub_resource type="StandardMaterial3D" id="m2"]
+albedo_color = Color(0.3, 0.48, 0.56, 1)
+roughness = 0.15
+
+[sub_resource type="CylinderMesh" id="s2"]
+material = SubResource("m2")
+top_radius = 0.018
+bottom_radius = 0.045
+height = 0.045
+radial_segments = 14
+
+[sub_resource type="StandardMaterial3D" id="m3"]
+albedo_color = Color(0.75, 0.73, 0.66, 1)
+roughness = 0.6
+
+[sub_resource type="CylinderMesh" id="s3"]
+material = SubResource("m3")
+top_radius = 0.022
+bottom_radius = 0.022
+height = 0.03
+radial_segments = 12
+
+[sub_resource type="StandardMaterial3D" id="m4"]
+albedo_color = Color(0.72, 0.68, 0.56, 1)
+roughness = 0.9
+
+[sub_resource type="CylinderMesh" id="s4"]
+material = SubResource("m4")
+top_radius = 0.0485
+bottom_radius = 0.0495
+height = 0.07
+radial_segments = 14
+
+[node name="water" type="Node3D"]
+
+[node name="bottle" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.085, 0)
+mesh = SubResource("s1")
+
+[node name="shoulder" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.19, 0)
+mesh = SubResource("s2")
+
+[node name="cap" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.225, 0)
+mesh = SubResource("s3")
+
+[node name="label" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.095, 0)
+mesh = SubResource("s4")

@@ -39,12 +39,14 @@ func _physics_process(delta: float) -> void:
 	velocity.y -= gravity * delta
 	var from := global_position
 	global_position += velocity * delta
-	# Walls you build stop shots.
-	var r := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, global_position, 16))
+	# Scenery and walls you build stop shots.
+	var r := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, global_position, 1 | 16))
 	if not r.is_empty():
 		global_position = r["position"]
 		if r["collider"].has_method("take_damage"):
 			r["collider"].take_damage(damage)
+		else:
+			_splash()  # a wall you built shields you from this; a rock or the ground does not
 		_pop()
 		return
 	life -= delta
@@ -61,10 +63,14 @@ func _physics_process(delta: float) -> void:
 	if scene and "island" in scene and scene.island:
 		ground = scene.island.height_at(global_position.x, global_position.z)
 	if global_position.y < ground or life <= 0.0:
-		if splash > 0.0 and target and is_instance_valid(target) and not target.dead:
-			if target.global_position.distance_to(global_position) < splash:
-				target.take_damage(damage, global_position)
+		_splash()
 		_pop()
+
+
+func _splash() -> void:
+	if splash > 0.0 and target and is_instance_valid(target) and not target.dead:
+		if target.global_position.distance_to(global_position) < splash:
+			target.take_damage(damage, global_position)
 
 
 func _pop() -> void:

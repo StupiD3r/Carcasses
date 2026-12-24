@@ -11,10 +11,15 @@ const ItemData = preload("res://scripts/item_data.gd")
 const Item = preload("res://scripts/item.gd")
 const InvGrid = preload("res://scripts/inv_grid.gd")
 const LootContainer = preload("res://scripts/loot_container.gd")
+const Needs = preload("res://scripts/needs.gd")
 const FREE_WEIGHT := 35.0
 
 var run_seed := 0
 var skip_menu := false  # "New run" goes straight to picking a survivor
+var mode := "arcade"    # arcade | survival
+var loading := {}       # a saved Survival run to pick up once the island is built
+var needs := Needs.new()
+var arcade_pouch = null # Survival has a pouch of its own; Arcade's waits here
 var day := 1
 var equip := {}      # slot name -> item
 var pockets = InvGrid.new(4, 1)
@@ -37,26 +42,32 @@ const CLASSES := {
 	"survivor": {"name": "Survivor", "model": CHARS + "survivor.glb",
 		"sleeve": Color("5F5F48"),
 		"desc": "Balanced. Pistol, Wood Axe and 2 Lucky Shells.",
+		"survival": "Balanced. Pistol and Wood Axe.",
 		"gear": ["axe_1", "pistol"], "items": {"ammo_9": 45}, "powerups": {"lucky": 2}, "mods": {}},
 	"scavenger": {"name": "Scavenger", "model": CHARS + "scavenger.glb",
 		"sleeve": Color("8C7B66"),
 		"desc": "Hoarder. Pistol, bigger backpack, vest, Lodestone. -10 health.",
+		"survival": "Hoarder. Pistol, Wood Pickaxe, bigger backpack and vest. -10 health.",
 		"gear": ["pickaxe_1", "hiker", "rig", "pistol"], "items": {"ammo_9": 30}, "powerups": {"magnet": 1}, "mods": {"hp": -10.0}},
 	"pmc": {"name": "PMC", "model": CHARS + "pmc.glb",
 		"sleeve": Color("45464B"),
 		"desc": "Tank. Carbine, Wood Sword, armor. +30 health, slower.",
+		"survival": "Tank. Carbine, Wood Sword, armor. +30 health, slower.",
 		"gear": ["carbine", "sword_1", "helmet", "hide"], "items": {"ammo_556": 60}, "powerups": {}, "mods": {"hp": 30.0, "speed": -0.08}},
 	"raider": {"name": "Raider", "model": CHARS + "raider.glb",
 		"sleeve": Color("C08E6E"),
 		"desc": "Brawler. Wood Sword, 3 Grenades, +25% damage, faster dash.",
+		"survival": "Brawler. Wood Sword, 3 Grenades, +25% damage.",
 		"gear": ["sword_1"], "items": {"grenade": 3}, "powerups": {"frenzy": 2}, "mods": {"damage": 0.25, "dash": 0.3}},
 	"explorer": {"name": "Explorer", "model": CHARS + "explorer.glb",
 		"sleeve": Color("5A6645"),
 		"desc": "Archer. Wood Bow, Narwhal Horn, +10% crit. -10 health.",
+		"survival": "Archer. Quiet Wood Bow that never runs out, +10% crit. -10 health.",
 		"gear": ["bow_1"], "items": {}, "powerups": {"pierce": 1}, "mods": {"crit": 0.1, "hp": -10.0}},
 	"nomad": {"name": "Nomad", "model": CHARS + "nomad.glb",
 		"sleeve": Color("4A4644"),
 		"desc": "Drifter. AK, Wood Sword, 10% faster, +50% Fury, Blast Urchin.",
+		"survival": "Drifter. AK, Wood Sword, 10% faster.",
 		"gear": ["ak", "sword_1"], "items": {"ammo_762": 30}, "powerups": {"urchin": 1}, "mods": {"fury": 0.5, "speed": 0.1}},
 }
 
@@ -105,6 +116,12 @@ const BOW_DAMAGE := [0.0, 10.0, 16.0, 25.0]  # at full charge
 const RARITY_NAMES := ["Common", "Rare", "Legendary"]
 const RARITY_COLORS := [Color(0.95, 0.95, 0.95), Color(0.4, 0.7, 1.0), Color(1.0, 0.62, 0.15)]
 
+## Made at a campfire, in Survival.
+const COOKING := [
+	{"item": "fish_cooked", "verb": "Cooked", "cost": {"fish": 1}},
+	{"item": "stew", "verb": "Cooked", "cost": {"fish": 1, "berry": 4, "water": 1}},
+]
+
 const POWERUPS := {
 	"vitality": {"name": "Heart Fruit", "desc": "+20 max health", "rarity": 0},
 	"boots": {"name": "Sea Boots", "desc": "+8% move speed", "rarity": 0},
@@ -149,6 +166,14 @@ func reset_run() -> void:
 	combo_timer = 0.0
 	fury = 0.0
 	mods = {}
+	needs = Needs.new()
+	if arcade_pouch != null:
+		pouch = arcade_pouch
+		arcade_pouch = null
+
+
+func survival() -> bool:
+	return mode == "survival"
 
 
 # --- Inventory -------------------------------------------------------------
@@ -301,7 +326,7 @@ func craft(recipe: Dictionary) -> void:
 	if not spend(recipe["cost"]):
 		return
 	var it = Item.make(recipe["item"], recipe.get("n", 1))
-	say("Crafted %s" % recipe_name(recipe), Color(1.0, 0.95, 0.6))
+	say("%s %s" % [recipe.get("verb", "Crafted"), recipe_name(recipe)], Color(1.0, 0.95, 0.6))
 	if is_upgrade(it):
 		swap_in(it)
 	elif not stow(it):
@@ -327,7 +352,19 @@ func swap_in(item) -> void:
 func use_item(item) -> bool:
 	var u: Dictionary = item.def().get("use", {})
 	var p = get_tree().get_first_node_in_group("player")
-	if u.is_empty() or p == null or p.dead:
+	if p == null or p.dead:
+		return false
+	if survival() and item.def().has("eat"):
+		var what: Dictionary = item.def()["eat"]
+		if (needs.food > 99.0 or not what.has("food")) and (needs.water > 99.0 or not what.has("water")):
+			say("You don't need that yet")
+			return false
+		needs.eat(what)
+		p.wear(what.get("health", 0.0))
+		item.n -= 1
+		inventory_changed.emit()
+		return true
+	if u.is_empty():
 		return false
 	if u.has("heal"):
 		if p.health >= max_health():
@@ -341,6 +378,25 @@ func use_item(item) -> bool:
 	item.n -= 1
 	inventory_changed.emit()
 	return true
+
+
+## A sound the infected can hear from `reach` metres away. `yours` gives you away to those already after you.
+func noise(at: Vector3, reach: float, yours := true) -> void:
+	if not survival():
+		return
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if e.hp > 0.0 and e.global_position.distance_to(at) < reach:
+			e.hear(at, yours)
+
+
+func item_desc(id: String) -> String:
+	var d: Dictionary = ItemData.DEFS[id]
+	if not survival() or not d.has("eat"):
+		return d["desc"]
+	var parts: PackedStringArray = []
+	for k in d["eat"]:
+		parts.append("%s %+d" % [k.capitalize(), d["eat"][k]])
+	return ", ".join(parts) + "." + (" Better cooked." if id == "fish" else "")
 
 
 func weight() -> float:
@@ -411,17 +467,27 @@ func chest_cost() -> int:
 
 # Derived stats.
 ## Apply the chosen class: starting gear, power-ups and stat changes.
-func apply_class(id: String) -> void:
+## `fresh` is false when picking up a saved run, which brings its own gear.
+func apply_class(id: String, fresh := true) -> void:
 	player_class = id
 	var c: Dictionary = CLASSES[id]
 	mods = c["mods"].duplicate()
+	if survival():
+		arcade_pouch = pouch
+		pouch = InvGrid.new(2, 2)
+	if not fresh:
+		return
 	for gear_id in c["gear"]:
 		var it = Item.make(gear_id)
 		equip[it.def()["slot"]] = it
 	for item_id in c["items"]:
 		add_item(item_id, c["items"][item_id], true)
-	for p in c["powerups"]:
-		powerups[p] = stacks(p) + int(c["powerups"][p])
+	if survival():
+		add_item("water", 2, true)
+		add_item("berry", 5, true)
+	else:
+		for p in c["powerups"]:
+			powerups[p] = stacks(p) + int(c["powerups"][p])
 	inventory_changed.emit()
 	powerups_changed.emit()
 	var pl = get_tree().get_first_node_in_group("player")
@@ -434,8 +500,8 @@ func mod(key: String) -> float:
 
 
 func max_health() -> float: return 100.0 + 20.0 * stacks("vitality") + mod("hp")
-func max_stamina() -> float: return 100.0 + 25.0 * stacks("stamina")
-func speed_mult() -> float: return 1.0 + 0.08 * stacks("boots") + mod("speed") + gear_sum("speed")
+func max_stamina() -> float: return (100.0 + 25.0 * stacks("stamina")) * (needs.stamina_mult() if survival() else 1.0)
+func speed_mult() -> float: return (1.0 + 0.08 * stacks("boots") + mod("speed") + gear_sum("speed")) * (needs.speed_mult() if survival() else 1.0)
 func damage_mult() -> float: return 1.0 + 0.15 * stacks("strength") + mod("damage")
 func harvest_mult() -> float: return 1.0 + 0.3 * stacks("hands")
 func gold_mult() -> float: return 1.0 + 0.25 * stacks("lucky")
@@ -461,6 +527,8 @@ func _process(delta: float) -> void:
 
 ## Called by the player for each enemy a swing connects with.
 func add_fury(amount: float) -> void:
+	if survival():
+		return
 	var was_full := fury >= FURY_MAX
 	fury = minf(fury + amount * (1.0 + 0.3 * stacks("storm") + mod("fury")), FURY_MAX)
 	if fury >= FURY_MAX and not was_full:
@@ -485,6 +553,8 @@ func on_enemy_hit(enemy, dmg: float, fury_gain := 1.0) -> void:
 ## Called by an enemy as it dies.
 func on_enemy_killed(enemy, center: Vector3) -> void:
 	kills += 1
+	if survival():
+		return
 	add_fury(5.0 if not enemy.is_boss() else 50.0)
 	combo += 1
 	combo_timer = COMBO_WINDOW

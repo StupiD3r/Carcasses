@@ -1,0 +1,111 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="m1"]
+albedo_color = Color(0.34, 0.26, 0.18, 1)
+roughness = 0.9
+
+[sub_resource type="BoxMesh" id="s1"]
+material = SubResource("m1")
+size = Vector3(1.05, 0.14, 2.05)
+
+[sub_resource type="StandardMaterial3D" id="m2"]
+albedo_color = Color(0.27, 0.2, 0.14, 1)
+roughness = 0.9
+
+[sub_resource type="BoxMesh" id="s2"]
+material = SubResource("m2")
+size = Vector3(0.12, 0.55, 0.12)
+
+[sub_resource type="StandardMaterial3D" id="m3"]
+albedo_color = Color(0.27, 0.2, 0.14, 1)
+roughness = 0.9
+
+[sub_resource type="BoxMesh" id="s3"]
+material = SubResource("m3")
+size = Vector3(0.12, 0.55, 0.12)
+
+[sub_resource type="StandardMaterial3D" id="m4"]
+albedo_color = Color(0.27, 0.2, 0.14, 1)
+roughness = 0.9
+
+[sub_resource type="BoxMesh" id="s4"]
+material = SubResource("m4")
+size = Vector3(0.12, 0.38, 0.12)
+
+[sub_resource type="StandardMaterial3D" id="m5"]
+albedo_color = Color(0.27, 0.2, 0.14, 1)
+roughness = 0.9
+
+[sub_resource type="BoxMesh" id="s5"]
+material = SubResource("m5")
+size = Vector3(0.12, 0.38, 0.12)
+
+[sub_resource type="StandardMaterial3D" id="m6"]
+albedo_color = Color(0.55, 0.5, 0.4, 1)
+roughness = 1.0
+
+[sub_resource type="BoxMesh" id="s6"]
+material = SubResource("m6")
+size = Vector3(0.95, 0.13, 1.92)
+
+[sub_resource type="StandardMaterial3D" id="m7"]
+albedo_color = Color(0.3, 0.35, 0.25, 1)
+roughness = 1.0
+
+[sub_resource type="BoxMesh" id="s7"]
+material = SubResource("m7")
+size = Vector3(1.0, 0.09, 1.2)
+
+[sub_resource type="StandardMaterial3D" id="m8"]
+albedo_color = Color(0.48, 0.5, 0.38, 1)
+roughness = 1.0
+
+[sub_resource type="BoxMesh" id="s8"]
+material = SubResource("m8")
+size = Vector3(1.01, 0.06, 0.2)
+
+[sub_resource type="StandardMaterial3D" id="m9"]
+albedo_color = Color(0.66, 0.62, 0.53, 1)
+roughness = 1.0
+
+[sub_resource type="BoxMesh" id="s9"]
+material = SubResource("m9")
+size = Vector3(0.62, 0.11, 0.32)
+
+[node name="bed" type="Node3D"]
+
+[node name="frame" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.23, 0)
+mesh = SubResource("s1")
+
+[node name="leg_a" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.47, 0.275, -0.97)
+mesh = SubResource("s2")
+
+[node name="leg_b" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.47, 0.275, -0.97)
+mesh = SubResource("s3")
+
+[node name="leg_c" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.47, 0.19, 0.97)
+mesh = SubResource("s4")
+
+[node name="leg_d" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.47, 0.19, 0.97)
+mesh = SubResource("s5")
+
+[node name="mattress" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.36, 0)
+mesh = SubResource("s6")
+
+[node name="blanket" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.41, 0.36)
+mesh = SubResource("s7")
+
+[node name="fold" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.46, -0.2)
+mesh = SubResource("s8")
+
+[node name="pillow" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.47, -0.72)
+mesh = SubResource("s9")

@@ -44,6 +44,9 @@ var invuln := 0.0
 var knock := Vector3.ZERO
 var move_vel := Vector3.ZERO
 var shake := 0.0
+var sneaking := false    # Survival: hold Ctrl to be harder to see and make no sound
+var crouch := 0.0        # 0 standing, 1 down
+var step_noise := 0.0
 var dead := false
 var ui_open := false  # crafting menu / pause: no look, move or attack
 var aim_target = null
@@ -134,6 +137,11 @@ func ready_weapon() -> void:
 		if Game.equip.has(w):
 			_set_weapon(w)
 			return
+
+
+## Show whatever `weapon` was set to by a loaded save.
+func refresh_weapon() -> void:
+	_refresh_hand()
 
 
 func _refresh_hand(force := true) -> void:
@@ -254,7 +262,8 @@ func _smooth_view(delta: float) -> void:
 	if gap.length() > 2.0:
 		gap = Vector3.ZERO  # moved somewhere else entirely
 	var k := 1.0 - Engine.get_physics_interpolation_fraction()
-	cam.position = Vector3(0, 1.6 - step_lift, 0) + global_transform.basis.inverse() * gap * k
+	crouch = move_toward(crouch, 1.0 if sneaking else 0.0, delta * 5.0)
+	cam.position = Vector3(0, 1.6 - 0.6 * smoothstep(0.0, 1.0, crouch) - step_lift, 0) + global_transform.basis.inverse() * gap * k
 
 
 ## Walk up onto a doorstep or any low edge instead of stopping dead against it.
@@ -312,7 +321,10 @@ func _physics_process(delta: float) -> void:
 	var speed := WALK_SPEED * Game.speed_mult() * Game.weight_mult()
 	if gun.aiming:
 		speed *= 0.6
-	var sprinting: bool = controls and not gun.aiming and Input.is_action_pressed("sprint") and input != Vector2.ZERO and stamina > 0.0
+	sneaking = Game.survival() and controls and Input.is_action_pressed("dash")
+	if sneaking:
+		speed *= 0.45
+	var sprinting: bool = controls and not gun.aiming and not sneaking and Input.is_action_pressed("sprint") and input != Vector2.ZERO and stamina > 0.0
 	if sprinting:
 		speed *= SPRINT_MULT
 		stamina = maxf(stamina - 18.0 * delta, 0.0)
@@ -326,7 +338,7 @@ func _physics_process(delta: float) -> void:
 
 	# Dash.
 	var dash_key := Input.is_action_just_pressed("dash") or (gun.item == null and not builder.active and Input.is_action_just_pressed("aim"))
-	if controls and dash_key and dash_cd <= 0.0 and stamina >= DASH_STAMINA:
+	if controls and dash_key and dash_cd <= 0.0 and stamina >= DASH_STAMINA and not Game.survival():
 		dash_dir = dir if dir != Vector3.ZERO else -transform.basis.z
 		dash_time = DASH_TIME
 		dash_cd = dash_cooldown()
@@ -361,6 +373,10 @@ func _physics_process(delta: float) -> void:
 
 	_step_up(delta)
 	move_and_slide()
+	step_noise -= delta
+	if step_noise <= 0.0 and input != Vector2.ZERO and not sneaking and is_on_floor():
+		step_noise = 0.4
+		Game.noise(global_position, 14.0 if sprinting else 5.0)
 
 	# Keep the player on the map.
 	var flat := Vector2(global_position.x, global_position.z)
@@ -403,7 +419,7 @@ func _physics_process(delta: float) -> void:
 			aim_target.interact(self)
 		if Input.is_action_just_pressed("eat"):
 			_eat()
-		if Input.is_action_just_pressed("ultimate"):
+		if Input.is_action_just_pressed("ultimate") and not Game.survival():
 			_shockwave()
 
 
@@ -478,6 +494,7 @@ func _bow_input(delta: float) -> void:
 
 func _fire_arrows(tier: int) -> void:
 	var dmg: float = Game.BOW_DAMAGE[tier] * (0.3 + 0.7 * charge) * Game.damage_mult() * Game.combo_damage_mult()
+	Game.noise(global_position, 6.0)
 	var spd := 22.0 + 38.0 * charge
 	var count := 1 + 2 * Game.stacks("multishot")
 	var fwd := -cam.global_transform.basis.z
@@ -543,11 +560,15 @@ func _swing() -> void:
 		if crit:
 			dmg *= 2.0
 			any_crit = true
+		if Game.survival() and e.state != "chase":  # it never saw you coming
+			dmg *= 3.0
+			any_crit = true
 		e.take_damage(dmg, flat_fwd, crit)
 		Game.on_enemy_hit(e, dmg)
 		heal(Game.lifesteal())
 		hit_any = true
 	if hit_any:
+		Game.noise(origin, 8.0)
 		Fx.hitstop(0.07 if any_crit else 0.04)
 		Fx.shake(0.45 if any_crit else 0.25)
 		return
@@ -594,13 +615,20 @@ func _eat() -> void:
 	var best_gap := INF
 	for g in Game.grids():
 		for it in g.items:
+			if Game.survival():  # whatever helps most with hunger and thirst
+				var worth: float = Game.needs.worth(it.def().get("eat", {}))
+				if worth > 0.0 and -worth < best_gap:
+					best = it
+					best_grid = g
+					best_gap = -worth
+				continue
 			var amount: float = it.def().get("use", {}).get("heal", 0.0)
 			if amount > 0.0 and absf(amount - missing) < best_gap:
 				best = it
 				best_grid = g
 				best_gap = absf(amount - missing)
 	if best == null:
-		Game.say("No food", Color(1, 0.6, 0.5))
+		Game.say("Nothing worth eating or drinking now" if Game.survival() else "No food", Color(1, 0.6, 0.5))
 	elif Game.use_item(best) and best.n <= 0:
 		best_grid.remove(best)
 		Game.inventory_changed.emit()
@@ -608,6 +636,23 @@ func _eat() -> void:
 
 func heal(amount: float) -> void:
 	health = minf(health + amount, Game.max_health())
+
+
+## Health that slowly comes or goes (hunger, rest, bad food), with no flinch.
+func wear(amount: float) -> void:
+	if dead:
+		return
+	health = minf(health + amount, Game.max_health())
+	if health <= 0.0:
+		_die()
+
+
+func _die() -> void:
+	health = 0.0
+	dead = true
+	Engine.time_scale = 1.0
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	died.emit()
 
 
 func take_damage(amount: float, from: Vector3 = Vector3.INF) -> void:
@@ -622,8 +667,4 @@ func take_damage(amount: float, from: Vector3 = Vector3.INF) -> void:
 		away.y = 0
 		knock = away.normalized() * clampf(amount * 0.8, 6.0, 25.0)
 	if health <= 0.0:
-		health = 0.0
-		dead = true
-		Engine.time_scale = 1.0
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		died.emit()
+		_die()

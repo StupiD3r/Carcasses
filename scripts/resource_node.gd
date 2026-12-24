@@ -10,11 +10,13 @@ const DATA := {
 var kind := "tree"
 var hp := 10.0
 var visual: Node3D
+var look := RandomNumberGenerator.new()  # by place, so a saved island looks the same again
 
 
 func _ready() -> void:
 	add_to_group("resource")
 	hp = DATA[kind]["hp"]
+	look.seed = hash(position)
 	visual = Node3D.new()
 	add_child(visual)
 	match kind:
@@ -29,12 +31,12 @@ const DIR := "res://assets/island/"
 func _build_tree() -> void:
 	# Oaks on the low ground, pines taking over uphill, and the odd dead tree.
 	var m: Node3D
-	if randf() < 0.05:
-		m = Models.spawn_sized(DIR + "dead.glb", randf_range(4.5, 6.5))
-	elif randf() < smoothstep(3.5, 9.0, position.y):
-		m = Models.spawn_sized(DIR + ["pine_a", "pine_b"].pick_random() + ".glb", randf_range(8.0, 13.0))
+	if look.randf() < 0.05:
+		m = Models.spawn_sized(DIR + "dead.glb", look.randf_range(4.5, 6.5))
+	elif look.randf() < smoothstep(3.5, 9.0, position.y):
+		m = Models.spawn_sized(DIR + ["pine_a", "pine_b"][look.randi() % 2] + ".glb", look.randf_range(8.0, 13.0))
 	else:
-		m = Models.spawn_sized(DIR + ["oak_a", "oak_b", "oak_c"].pick_random() + ".glb", randf_range(6.5, 9.5))
+		m = Models.spawn_sized(DIR + ["oak_a", "oak_b", "oak_c"][look.randi() % 3] + ".glb", look.randf_range(6.5, 9.5))
 	visual.add_child(m)
 	var col := CollisionShape3D.new()
 	var shape := CylinderShape3D.new()
@@ -47,9 +49,9 @@ func _build_tree() -> void:
 
 func _build_rock(with_gold: bool) -> void:
 	var list: Array = ["ore_a", "ore_b"] if with_gold else ["rock_a", "rock_b", "rock_c", "rock_d"]
-	var m := Models.spawn(DIR + list.pick_random() + ".glb")
+	var m := Models.spawn(DIR + list[look.randi() % list.size()] + ".glb")
 	var raw := Models.aabb(m)
-	var target_w := randf_range(1.8, 2.8)
+	var target_w := look.randf_range(1.8, 2.8)
 	m.scale = Vector3.ONE * (target_w / maxf(raw.size.x, raw.size.z))
 	visual.add_child(m)
 	var box := Models.aabb(m)
@@ -78,6 +80,7 @@ func harvest() -> void:
 		Game.say("You need a %s %s" % [Game.TIER_NAMES[d["needs"]], Game.TOOL_NAMES[d["tool"]]], Color(1, 0.6, 0.5))
 		_shake(0.3)
 		return
+	Game.noise(global_position, 22.0)
 	hp -= Game.HARVEST_DAMAGE[tier] * Game.harvest_mult()
 	_shake(1.0)
 	if hp <= 0.0:

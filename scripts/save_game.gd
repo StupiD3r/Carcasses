@@ -1,0 +1,194 @@
+extends RefCounted
+## Writes a Survival run to disk and puts it back. The island itself is rebuilt from its seed, so only
+## what changed is stored: what you built, carry and have used up. Dying erases the save.
+
+const VERSION := 1
+const Piece = preload("res://scripts/build_piece.gd")
+const Item = preload("res://scripts/item.gd")
+const Grid = preload("res://scripts/inv_grid.gd")
+const Loot = preload("res://scripts/loot_container.gd")
+
+static var path := "user://survival.save"
+
+
+static func exists() -> bool:
+	return FileAccess.file_exists(path)
+
+
+static func erase() -> void:
+	if exists():
+		DirAccess.remove_absolute(path)
+
+
+## The saved run, or {} if there is none that this version can read.
+static func read() -> Dictionary:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null or f.get_length() < 8:
+		return {}
+	var data = f.get_var()
+	return data if data is Dictionary and data.get("version", 0) == VERSION else {}
+
+
+static func write(main) -> bool:
+	# Written beside the old one and then swapped in, so a crash can't leave half a file.
+	var tmp := path + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		return false
+	var ok := f.store_var(_collect(main))
+	f.close()
+	return ok and DirAccess.rename_absolute(tmp, path) == OK
+
+
+# --- Items -----------------------------------------------------------------
+
+static func _pack_item(it) -> Dictionary:
+	return {"id": it.id, "n": it.n, "x": it.x, "y": it.y, "rot": it.rot, "hidden": it.hidden, "rounds": it.rounds,
+		"grid": _pack_grid(it.grid) if it.grid else {}}
+
+
+static func _pack_grid(g) -> Dictionary:
+	return {"w": g.w, "h": g.h, "items": g.items.map(_pack_item)}
+
+
+static func _open_item(d: Dictionary):
+	var it = Item.make(d["id"], d["n"])
+	for k in ["x", "y", "rot", "hidden", "rounds"]:
+		it.set(k, d[k])
+	if not d["grid"].is_empty():
+		it.grid = _open_grid(d["grid"])
+	return it
+
+
+static func _open_grid(d: Dictionary):
+	var g = Grid.new(d["w"], d["h"])
+	for i in d["items"]:
+		if Game.ItemData.DEFS.has(i["id"]):
+			g.items.append(_open_item(i))
+	return g
+
+
+# --- Saving ----------------------------------------------------------------
+
+static func _collect(main) -> Dictionary:
+	var p = main.player
+	var equip := {}
+	for s in Game.equip:
+		equip[s] = _pack_item(Game.equip[s])
+
+	var props := {}  # what is still standing, by number
+	for c in main.island.get_node("Props").get_children():
+		if c.is_queued_for_deletion():
+			continue
+		var state := {}
+		if c.is_in_group("loot"):
+			state["grid"] = _pack_grid(c.grid)
+		elif c.is_in_group("bush"):
+			state["regrow"] = c.regrow
+		props[c.get_meta("uid")] = state
+
+	var pieces: Array = main.get_tree().get_nodes_in_group("building").filter(func(b): return not b.gone)
+	var built := []
+	for b in pieces:
+		var links := []
+		for o in b.links:
+			var i := pieces.find(o)
+			if i >= 0:
+				links.append(i)
+		built.append({"id": b.id, "at": b.global_transform, "hp": b.hp, "grounded": b.grounded, "open": b.is_open,
+			"water": b.water, "grid": _pack_grid(b.grid) if b.grid else {}, "links": links})
+
+	var bags := []
+	for c in main.get_tree().get_nodes_in_group("loot"):
+		if c.is_bag and not c.is_queued_for_deletion() and not c.is_empty():
+			bags.append({"title": c.title, "at": c.global_position, "grid": _pack_grid(c.grid)})
+
+	var infected := []
+	for e in main.enemies.get_children():
+		if e.hp > 0.0 and not e.is_queued_for_deletion():
+			infected.append({"type": e.type, "at": e.global_position, "yaw": e.rotation.y, "hp": e.hp, "after": e.state != "wander", "goal": e._goal()})
+	return {
+		"version": VERSION, "seed": Game.run_seed, "class": Game.player_class, "day": Game.day, "kills": Game.kills,
+		"time": main.time_of_day, "night": main.is_night, "spawn_left": main.spawn_left, "infected": infected,
+		"food": Game.needs.food, "water": Game.needs.water, "rest": Game.needs.rest,
+		"equip": equip, "pockets": _pack_grid(Game.pockets), "pouch": _pack_grid(Game.pouch),
+		"at": p.global_position, "yaw": p.rotation.y, "pitch": p.cam.rotation.x, "health": p.health, "stamina": p.stamina, "weapon": p.weapon,
+		"props": props, "built": built, "bags": bags,
+	}
+
+
+# --- Loading ---------------------------------------------------------------
+
+## Items, class and needs. Done before the run starts.
+static func apply_game(d: Dictionary) -> void:
+	Game.apply_class(d["class"], false)
+	Game.day = d["day"]
+	Game.kills = d["kills"]
+	Game.equip = {}
+	for s in d["equip"]:
+		Game.equip[s] = _open_item(d["equip"][s])
+	Game.pockets = _open_grid(d["pockets"])
+	Game.pouch = _open_grid(d["pouch"])
+	Game.needs.food = d["food"]
+	Game.needs.water = d["water"]
+	Game.needs.rest = d["rest"]
+
+
+## Everything in the world. The island has already been built from the saved seed.
+static func apply_world(main, d: Dictionary) -> void:
+	main.time_of_day = d["time"]
+	main.is_night = d["night"]
+	main.spawn_left = d["spawn_left"]
+	for c in main.island.get_node("Props").get_children():
+		var uid: int = c.get_meta("uid")
+		if not d["props"].has(uid):
+			c.queue_free()
+			continue
+		var state: Dictionary = d["props"][uid]
+		if state.has("grid") and "grid" in c:
+			c.grid = _open_grid(state["grid"])
+		if state.has("regrow") and state["regrow"] > 0.0:
+			c.pick(state["regrow"])
+
+	var pieces := []
+	for b in d["built"]:
+		var p := Piece.new()
+		p.id = b["id"]
+		p.grounded = b["grounded"]
+		p.transform = b["at"]
+		main.add_child(p)
+		p.hp = b["hp"]
+		p.water = b["water"]
+		p._show_wear()
+		if not b["grid"].is_empty():
+			p.grid = _open_grid(b["grid"])
+		if b["open"]:
+			p.set_door(true)
+		main.island.clear_for(p.id, p.transform)
+		pieces.append(p)
+	for i in pieces.size():
+		for k in d["built"][i]["links"]:
+			pieces[i].link_to(pieces[k])
+	Piece.settle(main.get_tree())
+
+	for b in d["bags"]:
+		var bag = Loot.spawn_bag(main, b["at"], b["title"])
+		bag.grid = _open_grid(b["grid"])
+		bag.global_position = b["at"]
+
+	var pl = main.player
+	pl.global_position = d["at"]
+	pl.rotation.y = d["yaw"]
+	pl.cam.rotation.x = d["pitch"]
+	pl.health = d["health"]
+	pl.stamina = d["stamina"]
+	pl.weapon = d["weapon"]
+	for i in d.get("infected", []):
+		var e = main._spawn_at(i["type"], i["at"])
+		if e:
+			e.global_position = i["at"] + Vector3(0, 0.05, 0)
+			e.rotation.y = i["yaw"]
+			e.hp = minf(i["hp"], e.max_hp)
+			if i["after"]:
+				e._look_into(i["goal"])
+	Game.inventory_changed.emit()

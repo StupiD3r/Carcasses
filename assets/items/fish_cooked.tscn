@@ -1,0 +1,66 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="m1"]
+albedo_color = Color(0.5, 0.29, 0.13, 1)
+roughness = 0.6
+
+[sub_resource type="SphereMesh" id="s1"]
+material = SubResource("m1")
+radius = 0.05
+height = 0.1
+radial_segments = 14
+rings = 8
+
+[sub_resource type="StandardMaterial3D" id="m2"]
+albedo_color = Color(0.36, 0.2, 0.1, 1)
+roughness = 0.8
+
+[sub_resource type="PrismMesh" id="s2"]
+material = SubResource("m2")
+size = Vector3(0.09, 0.07, 0.015)
+
+[sub_resource type="StandardMaterial3D" id="m3"]
+albedo_color = Color(0.16, 0.09, 0.05, 1)
+roughness = 1.0
+
+[sub_resource type="BoxMesh" id="s3"]
+material = SubResource("m3")
+size = Vector3(0.01, 0.07, 0.062)
+
+[sub_resource type="StandardMaterial3D" id="m4"]
+albedo_color = Color(0.16, 0.09, 0.05, 1)
+roughness = 1.0
+
+[sub_resource type="BoxMesh" id="s4"]
+material = SubResource("m4")
+size = Vector3(0.01, 0.078, 0.066)
+
+[sub_resource type="StandardMaterial3D" id="m5"]
+albedo_color = Color(0.16, 0.09, 0.05, 1)
+roughness = 1.0
+
+[sub_resource type="BoxMesh" id="s5"]
+material = SubResource("m5")
+size = Vector3(0.01, 0.07, 0.062)
+
+[node name="fish_cooked" type="Node3D"]
+
+[node name="body" type="MeshInstance3D" parent="."]
+transform = Transform3D(2.4, 0, 0, 0, 0.9, 0, 0, 0, 0.6, 0, 0, 0)
+mesh = SubResource("s1")
+
+[node name="tail" type="MeshInstance3D" parent="."]
+transform = Transform3D(0, 1, 0, -1, 0, 0, 0, 0, 1, -0.135, 0, 0)
+mesh = SubResource("s2")
+
+[node name="char_a" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.04, 0, 0)
+mesh = SubResource("s3")
+
+[node name="char_b" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+mesh = SubResource("s4")
+
+[node name="char_c" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.04, 0, 0)
+mesh = SubResource("s5")

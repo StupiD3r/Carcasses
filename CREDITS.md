@@ -23,3 +23,6 @@ The tools, bow, supplies, clothing and bags in `assets/items/` are original to t
 renders of them. Source: `art/build_items.py`.
 
 The building pieces and mallet in `assets/structures/` are original too (`build_structures.py` in the same folder).
+
+The bed, rain barrel, water bottle, grilled fish and stew are original as well: simple shapes put together as Godot
+scenes (`.tscn`), with no Blender source.

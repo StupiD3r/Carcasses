@@ -38,7 +38,7 @@ func _ready() -> void:
 
 
 func kind() -> String:
-	return Piece.ORDER[index]
+	return Piece.order()[index]
 
 
 func toggle() -> void:
@@ -55,7 +55,7 @@ func stop() -> void:
 
 
 func cycle(step: int) -> void:
-	index = wrapi(index + step, 0, Piece.ORDER.size())
+	index = wrapi(index + step, 0, Piece.order().size())
 	turn = 0
 
 
@@ -297,7 +297,7 @@ func _show_ghost() -> void:
 	if ghost_id != kind():
 		_drop_ghost()
 		ghost_id = kind()
-		ghost = Models.spawn(Piece.DIR + ghost_id + ".glb")
+		ghost = Models.spawn(Piece.model_path(ghost_id))
 		if ghost_id == "doorway":
 			var leaf := Models.spawn(Piece.DIR + "door.glb")
 			leaf.position.x = -0.62
@@ -329,8 +329,8 @@ func place() -> bool:
 	for o in near:
 		p.link_to(o)
 	Piece.settle(get_tree())
-	if kind() in ["floor", "campfire", "chest"]:
-		world.island.clear_grass(at, H if kind() == "floor" else 0.75)
+	world.island.clear_for(kind(), at)
+	Game.noise(at.origin, 16.0)
 	if kind() == "floor":
 		var local: Vector3 = at.affine_inverse() * player.global_position
 		if absf(local.x) < H + 0.4 and absf(local.z) < H + 0.4 and local.y < 0.05 and local.y > -1.6:

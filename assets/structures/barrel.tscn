@@ -1,0 +1,96 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="m1"]
+albedo_color = Color(0.4, 0.31, 0.21, 1)
+roughness = 0.9
+cull_mode = 2
+
+[sub_resource type="CylinderMesh" id="s1"]
+material = SubResource("m1")
+top_radius = 0.4
+bottom_radius = 0.36
+height = 0.95
+radial_segments = 14
+cap_top = false
+
+[sub_resource type="StandardMaterial3D" id="m2"]
+albedo_color = Color(0.1, 0.08, 0.06, 1)
+roughness = 1.0
+
+[sub_resource type="CylinderMesh" id="s2"]
+material = SubResource("m2")
+top_radius = 0.36
+bottom_radius = 0.36
+height = 0.02
+radial_segments = 14
+
+[sub_resource type="StandardMaterial3D" id="m3"]
+albedo_color = Color(0.3, 0.23, 0.16, 1)
+roughness = 0.9
+
+[sub_resource type="TorusMesh" id="s3"]
+material = SubResource("m3")
+inner_radius = 0.35
+outer_radius = 0.42
+rings = 14
+ring_segments = 6
+
+[sub_resource type="StandardMaterial3D" id="m4"]
+albedo_color = Color(0.24, 0.25, 0.26, 1)
+roughness = 0.6
+
+[sub_resource type="CylinderMesh" id="s4"]
+material = SubResource("m4")
+top_radius = 0.4
+bottom_radius = 0.395
+height = 0.06
+radial_segments = 14
+
+[sub_resource type="StandardMaterial3D" id="m5"]
+albedo_color = Color(0.24, 0.25, 0.26, 1)
+roughness = 0.6
+
+[sub_resource type="CylinderMesh" id="s5"]
+material = SubResource("m5")
+top_radius = 0.41
+bottom_radius = 0.405
+height = 0.06
+radial_segments = 14
+cap_top = false
+
+[sub_resource type="StandardMaterial3D" id="m6"]
+albedo_color = Color(0.16, 0.3, 0.36, 1)
+roughness = 0.1
+
+[sub_resource type="CylinderMesh" id="s6"]
+material = SubResource("m6")
+top_radius = 0.36
+bottom_radius = 0.36
+height = 0.02
+radial_segments = 14
+
+[node name="barrel" type="Node3D"]
+
+[node name="staves" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.475, 0)
+mesh = SubResource("s1")
+
+[node name="inside" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0)
+mesh = SubResource("s2")
+
+[node name="rim" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.95, 0)
+mesh = SubResource("s3")
+
+[node name="hoop_a" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.22, 0)
+mesh = SubResource("s4")
+
+[node name="hoop_b" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.72, 0)
+mesh = SubResource("s5")
+
+[node name="water" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.86, 0)
+mesh = SubResource("s6")

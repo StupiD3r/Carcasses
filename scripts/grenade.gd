@@ -25,7 +25,7 @@ func _physics_process(delta: float) -> void:
 		return
 	velocity.y -= GRAVITY * delta
 	var to := global_position + velocity * delta
-	var q := PhysicsRayQueryParameters3D.create(global_position, to + velocity.normalized() * 0.08, 1 | 4)
+	var q := PhysicsRayQueryParameters3D.create(global_position, to + velocity.normalized() * 0.08, 1 | 4 | 16)  # world, enemies, buildings
 	var r := get_world_3d().direct_space_state.intersect_ray(q)
 	if r.is_empty():
 		global_position = to
@@ -41,6 +41,7 @@ func _physics_process(delta: float) -> void:
 
 func explode() -> void:
 	var at := global_position + Vector3(0, 0.3, 0)
+	Game.noise(global_position, 80.0, false)  # a way to draw them off
 	var p = get_tree().get_first_node_in_group("player")
 	Fx.ring(at, RADIUS, Color(1.0, 0.6, 0.2, 0.9))
 	Fx.burst(at, Color(1.0, 0.6, 0.15), 40, 15.0, 0.2)

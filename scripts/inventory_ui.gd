@@ -34,6 +34,7 @@ const SLOT_NAMES := {"head": "HEAD", "body": "BODY", "rig": "VEST", "pack": "BAC
 
 var player
 var container = null
+var station = null            # the campfire you're cooking at, if any
 var font: Font = ThemeDB.fallback_font  # plain and readable at small sizes
 
 var mouse := Vector2.ZERO
@@ -67,7 +68,10 @@ func _ready() -> void:
 func open(target = null) -> void:
 	if visible:
 		close()
-	container = target
+	if target and "id" in target and target.id == "campfire":
+		station = target
+	else:
+		container = target
 	search_t = 0.0
 	status_t = 0.0
 	visible = true
@@ -84,6 +88,12 @@ func close() -> void:
 	if is_instance_valid(container):
 		container.on_closed()
 	container = null
+	station = null
+
+
+## What can be made here: by hand, or at a fire.
+func _recipes() -> Array:
+	return Game.COOKING if is_instance_valid(station) else Game.RECIPES
 
 
 func _on_status(text: String, color: Color) -> void:
@@ -137,7 +147,7 @@ func panels() -> Array:
 	var x := COL_CARRY.position.x + 20.0
 	var y := COL_CARRY.position.y + 34.0
 	out.append({"grid": Game.pockets, "pos": Vector2(x, y), "title": "POCKETS"})
-	out.append({"grid": Game.pouch, "pos": Vector2(x + 5.5 * CELL, y), "title": "SECURE POUCH"})
+	out.append({"grid": Game.pouch, "pos": Vector2(x + 5.5 * CELL, y), "title": "POUCH" if Game.survival() else "SECURE POUCH"})
 	y += 2 * CELL + 30.0
 	if Game.equip.has("rig"):
 		var rig = Game.equip["rig"]
@@ -375,9 +385,9 @@ func _press(event: InputEventMouseButton) -> void:
 		if _take_all_rect().has_point(mouse):
 			_take_all()
 		return
-	for i in Game.RECIPES.size():
+	for i in _recipes().size():
 		if _recipe_rect(i).has_point(mouse):
-			var r: Dictionary = Game.RECIPES[i]
+			var r: Dictionary = _recipes()[i]
 			if Game.can_afford(r["cost"]):
 				Game.craft(r)
 			else:
@@ -473,6 +483,8 @@ func _process(delta: float) -> void:
 	if not visible:
 		return
 	status_t -= delta
+	if station != null and (not is_instance_valid(station) or station.global_position.distance_to(player.global_position) > LOOT_RANGE):
+		station = null
 	if container != null:
 		if not is_instance_valid(container) or container.global_position.distance_to(player.global_position) > LOOT_RANGE:
 			_cancel_drag()
@@ -510,7 +522,7 @@ func _draw() -> void:
 		_panel(COL_RIGHT, str(container.title).to_upper())
 		_draw_container_header()
 	else:
-		_panel(COL_RIGHT, "CRAFTING")
+		_panel(COL_RIGHT, "COOKING" if is_instance_valid(station) else "CRAFTING")
 		_draw_crafting()
 	for pan in panels():
 		_draw_grid(pan)
@@ -569,9 +581,9 @@ func _draw_container_header() -> void:
 
 
 func _draw_crafting() -> void:
-	_text(COL_RIGHT.position + Vector2(20, 30), "Click to craft. Better gear is put on straight away.", 15, Color(0.6, 0.62, 0.6))
-	for i in Game.RECIPES.size():
-		var rec: Dictionary = Game.RECIPES[i]
+	_text(COL_RIGHT.position + Vector2(20, 30), "Click to cook." if is_instance_valid(station) else "Click to craft. Better gear is put on straight away.", 15, Color(0.6, 0.62, 0.6))
+	for i in _recipes().size():
+		var rec: Dictionary = _recipes()[i]
 		var r := _recipe_rect(i)
 		var ok := Game.can_afford(rec["cost"])
 		var bg := Color(0.15, 0.22, 0.16) if ok else Color(0.12, 0.13, 0.13)
@@ -587,7 +599,7 @@ func _draw_crafting() -> void:
 			var need: int = rec["cost"][c]
 			var have := Game.count(c)
 			_text(r.position + Vector2(x, 17), "%s %d/%d" % [Game.item_name(c), have, need], 14, Color(0.6, 0.85, 0.6) if have >= need else Color(0.9, 0.5, 0.42))
-			x += 165.0
+			x += 165.0 if rec["cost"].size() < 3 else 112.0
 
 
 func _draw_grid(pan: Dictionary) -> void:
@@ -686,16 +698,16 @@ func _draw_tooltip() -> void:
 	if not hit.is_empty():
 		var it = hit["item"]
 		id = it.id
-		lines.append(it.def()["desc"])
+		lines.append(Game.item_desc(id))
 		lines.append_array(_gun_lines(id))
 		lines.append("%.1f kg" % it.weight())
 		if it.grid:
 			lines.append("Holds %d items" % it.grid.items.size())
 	elif not is_instance_valid(container):
-		for i in Game.RECIPES.size():
+		for i in _recipes().size():
 			if _recipe_rect(i).has_point(mouse):
-				id = Game.RECIPES[i]["item"]
-				lines.append(Game.ItemData.DEFS[id]["desc"])
+				id = _recipes()[i]["item"]
+				lines.append(Game.item_desc(id))
 				lines.append_array(_gun_lines(id))
 				var s: Vector2i = Game.ItemData.DEFS[id]["size"]
 				lines.append("%dx%d cells" % [s.x, s.y])

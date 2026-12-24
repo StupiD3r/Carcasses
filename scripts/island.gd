@@ -396,6 +396,39 @@ func _scatter() -> void:
 	_scatter_crates(props)
 
 
+## Survival has no chests or totems: more crates stand in their place, stocked for it. Also numbers
+## every prop, so a save can tell which are gone.
+func to_survival() -> void:
+	var props := get_node("Props")
+	var n := 0
+	for c in props.get_children():
+		if c.is_in_group("chest") or c.is_in_group("totem"):
+			var p: Vector3 = c.position
+			props.remove_child(c)
+			c.queue_free()
+			_add_crate(props, p, n % 3 == 0)
+			n += 1
+	for i in props.get_child_count():
+		var c := props.get_child(i)
+		c.set_meta("uid", i)
+		if c.is_in_group("loot"):
+			c.grid.items.clear()
+			Loot.fill(c.grid, "crate")
+
+
+## Each morning, a few of the places you've emptied turn up something new.
+func restock() -> void:
+	for c in get_node("Props").get_children():
+		if c.is_in_group("loot") and c.is_empty() and randf() < 0.25:
+			Loot.fill(c.grid, "crate")
+
+
+## Flatten the grass under something you built.
+func clear_for(id: String, place: Transform3D) -> void:
+	if id in ["floor", "campfire", "chest", "bed", "barrel"]:
+		clear_grass(place, 1.25 if id == "floor" else (1.0 if id == "bed" else 0.75))
+
+
 ## Free crates and barrels to search.
 func _scatter_crates(props: Node3D) -> void:
 	for i in 24 - CAMPS * 4:
