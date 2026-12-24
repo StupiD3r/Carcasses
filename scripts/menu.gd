@@ -140,6 +140,13 @@ func _build_settings() -> void:
 		Settings.fullscreen = not Settings.fullscreen
 		Settings.apply()
 		label.call())
+	var gfx := _button(v, "", func(): pass)
+	var gfx_label := func(): gfx.text = "Graphics: " + Settings.graphics.capitalize()
+	gfx_label.call()
+	gfx.add_theme_font_size_override("font_size", 18)
+	gfx.pressed.connect(func():
+		Settings.next_graphics()
+		gfx_label.call())
 	_gap(v, 20)
 	_button(v, "Back", back)
 
@@ -341,6 +348,7 @@ func _build_stage() -> void:
 	cam.rotate_object_local(Vector3.UP, 0.24)  # keep the fire right of the text
 	cam_home = cam.global_transform
 	cam.current = true
+	Fx.show_early(cam, main.player.builder.mats)
 	_move_walkers(0.0)
 
 

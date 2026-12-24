@@ -7,9 +7,13 @@ var _scenes := {}
 var _heights := {}
 
 
-func spawn(path: String) -> Node3D:
+func ready_model(path: String) -> void:
 	if not _scenes.has(path):
 		_scenes[path] = load(path)
+
+
+func spawn(path: String) -> Node3D:
+	ready_model(path)
 	var node: Node3D = _scenes[path].instantiate()
 	if path.contains("/characters/") or path.contains("/enemies/") or path.contains("/items/") or path.contains("/structures/") or path.contains("/island/"):
 		_use_vertex_colors(node)
@@ -50,6 +54,123 @@ func _use_vertex_colors(node: Node) -> void:
 					m.emission_enabled = true
 					m.emission = Color(0.9, 0.6, 0.15)
 					m.emission_energy_multiplier = 0.18
+
+
+var _sparse := {}  # full mesh -> its lighter stand-in
+const LEAVES_KEPT := 3     # one leaf in this many
+const LEAF_GROWTH := 1.55  # and how much bigger those get, to fill the gaps
+
+## Trees are thousands of loose leaves. Up close they show them all; further off, and in every
+## shadow, a third as many bigger ones look the same for much less work.
+func lighten_tree(tree: Node3D) -> void:
+	for mi: MeshInstance3D in tree.find_children("*", "MeshInstance3D", true, false):
+		if not _sparse.has(mi.mesh):
+			_sparse[mi.mesh] = _thin_leaves(mi.mesh)
+		var light: Mesh = _sparse[mi.mesh]
+		if light == null:
+			continue
+		var far := MeshInstance3D.new()
+		far.mesh = light
+		far.transform = mi.transform
+		far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		far.add_to_group("tree_far")
+		var shade := MeshInstance3D.new()
+		shade.mesh = light
+		shade.transform = mi.transform
+		shade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.add_to_group("tree_near")
+		mi.get_parent().add_child(far)
+		mi.get_parent().add_child(shade)
+		set_tree_range(mi, far)
+
+
+func set_tree_range(near: GeometryInstance3D, far: GeometryInstance3D) -> void:
+	var reach: float = Settings.look()["leaves"]
+	if near:
+		near.visibility_range_end = reach
+	if far:
+		far.visibility_range_begin = reach
+
+
+## A copy with fewer, larger leaves, or null if it has none to spare.
+func _thin_leaves(mesh: Mesh) -> ArrayMesh:
+	var out := ArrayMesh.new()
+	var thinned := false
+	for s in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(s)
+		if mesh.surface_get_material(s) == leaf_mat() and arrays[Mesh.ARRAY_INDEX] != null:
+			arrays = _fewer_leaves(arrays)
+			thinned = true
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		out.surface_set_material(s, mesh.surface_get_material(s))
+	return out if thinned else null
+
+
+func _fewer_leaves(arrays: Array) -> Array:
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	# Triangles that share a corner belong to the same leaf.
+	var spot := {}
+	var root := PackedInt32Array()
+	root.resize(verts.size())
+	for i in verts.size():
+		var key := Vector3i((verts[i] * 2000.0).round())
+		root[i] = spot.get_or_add(key, i)
+	var find := func(i: int) -> int:
+		while root[i] != i:
+			root[i] = root[root[i]]
+			i = root[i]
+		return i
+	for t in range(0, index.size(), 3):
+		var a: int = find.call(index[t])
+		for k in [1, 2]:
+			root[find.call(index[t + k])] = a
+	var leaves := {}
+	for t in range(0, index.size(), 3):
+		leaves.get_or_add(find.call(index[t]), []).append(t)
+	var keep := PackedInt32Array()
+	var n := 0
+	for r in leaves:
+		n += 1
+		if leaves.size() > 30 and n % LEAVES_KEPT != 0:
+			continue
+		for t: int in leaves[r]:
+			keep.append_array([index[t], index[t + 1], index[t + 2]])
+		if leaves.size() > 30:
+			var mine := {}
+			var mid := Vector3.ZERO
+			for t: int in leaves[r]:
+				for k in 3:
+					mine[index[t + k]] = true
+			for i: int in mine:
+				mid += verts[i] / mine.size()
+			for i: int in mine:
+				verts[i] = mid + (verts[i] - mid) * LEAF_GROWTH
+	# Only the corners still in use.
+	var moved := {}
+	var order := PackedInt32Array()
+	for i in keep.size():
+		if not moved.has(keep[i]):
+			moved[keep[i]] = order.size()
+			order.append(keep[i])
+		keep[i] = moved[keep[i]]
+	var out := []
+	out.resize(Mesh.ARRAY_MAX)
+	out[Mesh.ARRAY_INDEX] = keep
+	var v := PackedVector3Array()
+	var nn := PackedVector3Array()
+	var c := PackedColorArray()
+	for i in order:
+		v.append(verts[i])
+		nn.append(arrays[Mesh.ARRAY_NORMAL][i])
+		if arrays[Mesh.ARRAY_COLOR] != null:
+			c.append(arrays[Mesh.ARRAY_COLOR][i])
+	out[Mesh.ARRAY_VERTEX] = v
+	out[Mesh.ARRAY_NORMAL] = nn
+	if not c.is_empty():
+		out[Mesh.ARRAY_COLOR] = c
+	return out
 
 
 ## Spawn and uniformly scale a model so it is `height` metres tall.

@@ -29,10 +29,14 @@ func _ready() -> void:
 		_voices.append(v)
 
 
-## Play a sound from assets/sounds. The oldest one is cut off when all voices are busy.
-func sound(id: String, volume_db := 0.0, pitch := 1.0) -> void:
+func ready_sound(id: String) -> void:
 	if not _sounds.has(id):
 		_sounds[id] = load("res://assets/sounds/%s.wav" % id)
+
+
+## Play a sound from assets/sounds. The oldest one is cut off when all voices are busy.
+func sound(id: String, volume_db := 0.0, pitch := 1.0) -> void:
+	ready_sound(id)
 	var v := _voices[_next_voice]
 	_next_voice = (_next_voice + 1) % VOICES
 	v.stream = _sounds[id]
@@ -41,25 +45,74 @@ func sound(id: String, volume_db := 0.0, pitch := 1.0) -> void:
 	v.play()
 
 
+var _shown_early := false
+
+## The graphics driver prepares each new kind of effect the first time it is drawn, which can hold up
+## the game for a good part of a second. Draw one of each, too small to see, while the menu is up.
+func show_early(cam: Camera3D, ghosts: Array) -> void:
+	if _shown_early or DisplayServer.get_name() == "headless":
+		return
+	_shown_early = true
+	var set_piece := Node3D.new()
+	cam.add_child(set_piece)
+	set_piece.position = Vector3(0, 0, -2)
+	var add := func(node: Node3D):
+		set_piece.add_child(node)
+		node.scale = Vector3.ONE * 0.0005
+	for path in ["res://assets/structures/wall.glb", "res://assets/structures/bed.tscn", "res://assets/structures/barrel.tscn"]:
+		for m: Material in ghosts:
+			var piece := Models.spawn(path)
+			for mi in piece.find_children("*", "MeshInstance3D", true, false):
+				mi.material_override = m
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add.call(piece)
+	for m: Material in load("res://scripts/enemy.gd").overlays():
+		var body := Models.spawn("res://assets/enemies/grunt.glb")
+		Models.set_overlay(body, m)
+		add.call(body)
+	var streak := MeshInstance3D.new()
+	streak.mesh = BoxMesh.new()
+	streak.material_override = _streak_mat()
+	add.call(streak)
+	var flash := MeshInstance3D.new()
+	flash.mesh = PrismMesh.new()
+	flash.material_override = Models.overlay_mat(Color(1, 0.8, 0.4))
+	add.call(flash)
+	var light := OmniLight3D.new()
+	light.light_energy = 0.001
+	set_piece.add_child(light)
+	var bits := _burst_node(Color(0.7, 0.62, 0.5), 4, 0.1, 0.0005)
+	set_piece.add_child(bits)
+	bits.emitting = true
+	for i in 20:
+		await get_tree().process_frame
+	if is_instance_valid(set_piece):
+		set_piece.queue_free()
+
+
 var _tracer_mat: StandardMaterial3D
+
+func _streak_mat() -> StandardMaterial3D:
+	if _tracer_mat == null:
+		_tracer_mat = StandardMaterial3D.new()
+		_tracer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_tracer_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_tracer_mat.albedo_color = Color(1.0, 0.85, 0.5, 0.75)
+	return _tracer_mat
+
 
 ## A short streak along a bullet's path.
 func tracer(a: Vector3, b: Vector3) -> void:
 	var length := a.distance_to(b)
 	if length < 1.5:
 		return
-	if _tracer_mat == null:
-		_tracer_mat = StandardMaterial3D.new()
-		_tracer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_tracer_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_tracer_mat.albedo_color = Color(1.0, 0.85, 0.5, 0.75)
 	var dir := (b - a) / length
 	var streak := minf(length * 0.6, 9.0)
 	var mi := MeshInstance3D.new()
 	var box := BoxMesh.new()
 	box.size = Vector3(0.018, 0.018, streak)
 	mi.mesh = box
-	mi.material_override = _tracer_mat
+	mi.material_override = _streak_mat()
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_world().add_child(mi)
 	mi.global_position = a + dir * streak * 0.5
@@ -119,7 +172,7 @@ func damage_number(pos: Vector3, amount: float, color: Color = Color.WHITE, big:
 	t.chain().tween_callback(l.queue_free)
 
 
-func burst(pos: Vector3, color: Color, amount: int = 14, speed: float = 6.0, size: float = 0.12) -> void:
+func _burst_node(color: Color, amount: int, speed: float, size: float) -> CPUParticles3D:
 	var p := CPUParticles3D.new()
 	var m := BoxMesh.new()
 	m.size = Vector3.ONE * size
@@ -136,6 +189,11 @@ func burst(pos: Vector3, color: Color, amount: int = 14, speed: float = 6.0, siz
 	p.gravity = Vector3(0, -18, 0)
 	p.scale_amount_min = 0.6
 	p.scale_amount_max = 1.2
+	return p
+
+
+func burst(pos: Vector3, color: Color, amount: int = 14, speed: float = 6.0, size: float = 0.12) -> void:
+	var p := _burst_node(color, amount, speed, size)
 	_world().add_child(p)
 	p.global_position = pos
 	p.emitting = true

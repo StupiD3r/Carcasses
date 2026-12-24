@@ -25,7 +25,6 @@ const CAMPS := 3
 const CAMP_CLEAR := 10.0     # trees and rocks stay this far from a camp
 const TUFTS_PER_M2 := 2.4
 const GRASS_CHUNK := 16.0
-const GRASS_RANGE := 60.0
 
 var noise := FastNoiseLite.new()
 var coast := FastNoiseLite.new()
@@ -56,6 +55,30 @@ func generate(seed_value: int) -> void:
 	_build_water()
 	_scatter()
 	_grow_grass()
+	_apply_graphics()
+	Settings.graphics_changed.connect(_apply_graphics)
+	# Anything solid that comes or goes changes the ways round.
+	get_node("Props").child_exiting_tree.connect(_solid_changed)
+	get_parent().child_entered_tree.connect(_solid_changed)
+	get_parent().child_exiting_tree.connect(_solid_changed)
+
+
+## Grass and trees, as detailed as the player's settings ask for.
+func _apply_graphics() -> void:
+	var g: Dictionary = Settings.look()
+	var reach: float = g["grass"]
+	for mmi in _ground_cover:
+		if mmi.position == Vector3.ZERO:
+			continue  # ferns and flowers
+		mmi.visibility_range_end = reach + GRASS_CHUNK * 0.75
+		mmi.multimesh.visible_instance_count = int(mmi.multimesh.instance_count * g["thick"])  # they're in random order
+		var mat: ShaderMaterial = mmi.multimesh.mesh.surface_get_material(0)
+		mat.set_shader_parameter("fade_start", reach * 0.57)
+		mat.set_shader_parameter("fade_end", reach * 0.97)
+	for t in get_tree().get_nodes_in_group("tree_near"):
+		Models.set_tree_range(t, null)
+	for t in get_tree().get_nodes_in_group("tree_far"):
+		Models.set_tree_range(null, t)
 
 
 func height_at(x: float, z: float) -> float:
@@ -238,7 +261,6 @@ func _grow_grass() -> void:
 			mmi.position = mid
 			_ground_cover.append(mmi)
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mmi.visibility_range_end = GRASS_RANGE + GRASS_CHUNK * 0.75
 			add_child(mmi)
 
 
@@ -297,6 +319,17 @@ func land_point_near(center: Vector3, min_r: float, max_r: float) -> Vector3:
 const ROUTE_MARGIN := 9.0
 const ROUTE_REACH := 22.0
 var route_frame := -1
+var solid := {}  # width -> which squares are blocked, as far as anyone has had to find out
+
+func _solid_changed(node: Node) -> void:
+	if node is StaticBody3D:
+		forget_solid()
+
+
+func forget_solid() -> void:
+	solid = {}
+	set_deferred("solid", {})  # and once it has really gone
+
 
 ## Is there room here for a body this wide? The ground itself doesn't count.
 func has_room(x: float, z: float, radius: float) -> bool:
@@ -333,10 +366,16 @@ func find_route(from: Vector3, to: Vector3, radius: float) -> Variant:
 	var ball := SphereShape3D.new()
 	ball.radius = radius * 0.95
 	var q := _room_query(ball)
+	var known: Dictionary = solid.get_or_add(snappedf(radius, 0.01), {})
 	for x in range(astar.region.position.x, astar.region.end.x):
 		for z in range(astar.region.position.y, astar.region.end.y):
-			if not _room(q, x, z):
-				astar.set_point_solid(Vector2i(x, z))
+			var cell := Vector2i(x, z)
+			var blocked = known.get(cell)
+			if blocked == null:
+				blocked = not _room(q, x, z)
+				known[cell] = blocked
+			if blocked:
+				astar.set_point_solid(cell)
 	var start_cell := Vector2i(a.round())
 	if astar.is_point_solid(start_cell):  # hard against something: begin from the nearest open spot
 		var best := INF

@@ -39,6 +39,7 @@ var spawn_left := 0
 var spawn_timer := 0.0
 var roam_timer := 8.0
 var save_timer := AUTOSAVE
+var light_timer := 0.0
 
 
 func _ready() -> void:
@@ -66,6 +67,7 @@ func _ready() -> void:
 	menu = Menu.new()
 	menu.main = self
 	add_child(menu)
+	Icons.warm(player.Builder.Piece.all_models())
 	if not Game.loading.is_empty():
 		var data := Game.loading
 		Game.loading = {}
@@ -108,8 +110,16 @@ func _setup_environment() -> void:
 
 	sun = DirectionalLight3D.new()
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 90.0
 	add_child(sun)
+	_apply_graphics()
+	Settings.graphics_changed.connect(_apply_graphics)
+
+
+func _apply_graphics() -> void:
+	var g: Dictionary = Settings.look()
+	sun.directional_shadow_max_distance = g["shadows"]
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if g["splits"] == 4 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	env.glow_enabled = g["glow"]
 
 
 func _process(delta: float) -> void:
@@ -146,7 +156,11 @@ func _process(delta: float) -> void:
 			elif enemies.get_child_count() < 3 + Game.day * 2:
 				_spawn_pack(randi_range(1, 2))
 
-	_update_lighting()
+	# The sun creeps, and every change means redrawing the sky, so a few times a second is plenty.
+	light_timer -= delta
+	if light_timer <= 0.0:
+		light_timer = 0.2 if Game.survival() else 0.05
+		_update_lighting()
 
 
 func day_length() -> float:

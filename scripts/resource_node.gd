@@ -38,6 +38,7 @@ func _build_tree() -> void:
 	else:
 		m = Models.spawn_sized(DIR + ["oak_a", "oak_b", "oak_c"][look.randi() % 3] + ".glb", look.randf_range(6.5, 9.5))
 	visual.add_child(m)
+	Models.lighten_tree(m)
 	var col := CollisionShape3D.new()
 	var shape := CylinderShape3D.new()
 	shape.radius = 0.42

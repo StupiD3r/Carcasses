@@ -174,6 +174,11 @@ static func _init_mats() -> void:
 	BLOCK_MAT = Models.overlay_mat(Color(0.5, 0.7, 1.0, 0.6), 2.0)
 
 
+static func overlays() -> Array:
+	_init_mats()
+	return [FLASH_MAT, CRIT_MAT, EDGE_MAT]
+
+
 func _ready() -> void:
 	_init_mats()
 	add_to_group("enemy")
@@ -365,6 +370,9 @@ func _physics_process(delta: float) -> void:
 
 	var alive_target: bool = target != null and is_instance_valid(target) and not target.dead
 	var hunting := alive_target and _knows(delta)
+	if _idling(hunting, on_floor):
+		pause -= delta
+		return
 	var to := Vector3.ZERO
 	var dist := INF
 	if alive_target:
@@ -435,6 +443,13 @@ func _physics_process(delta: float) -> void:
 
 	if global_position.y < -30.0:
 		queue_free()
+
+
+## Standing about well away from you: only its senses need to keep working.
+func _idling(hunting: bool, on_floor: bool) -> bool:
+	return Game.survival() and not hunting and state == "wander" and pause > 0.0 and on_floor and pace < 0.1 and stun <= 0.0 \
+			and knock == Vector3.ZERO and drive == Vector3.ZERO and anim_lock <= 0.0 \
+			and target != null and is_instance_valid(target) and global_position.distance_to(target.global_position) > 20.0
 
 
 # --- Senses (Survival) -----------------------------------------------------

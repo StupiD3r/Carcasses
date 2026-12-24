@@ -5,6 +5,20 @@ var path := "user://settings.cfg"
 var volume := 0.8        # 0..1
 var mouse := 1.0         # look speed multiplier
 var fullscreen := false
+var graphics := "medium" # one of GRAPHICS
+
+signal graphics_changed
+
+## `shadows` is how far the sun's shadows reach, `leaves` how far trees keep all their leaves, `grass`
+## how far it grows and how much of it, `scale` the share of the window's resolution the world is drawn at.
+const GRAPHICS := {
+	"low": {"msaa": Viewport.MSAA_DISABLED, "fxaa": true, "scale": 0.8, "shadows": 40.0, "atlas": 2048, "splits": 2,
+		"leaves": 14.0, "grass": 36.0, "thick": 0.5, "glow": false},
+	"medium": {"msaa": Viewport.MSAA_2X, "fxaa": false, "scale": 1.0, "shadows": 65.0, "atlas": 4096, "splits": 2,
+		"leaves": 24.0, "grass": 50.0, "thick": 0.8, "glow": true},
+	"high": {"msaa": Viewport.MSAA_4X, "fxaa": false, "scale": 1.0, "shadows": 90.0, "atlas": 4096, "splits": 4,
+		"leaves": 42.0, "grass": 60.0, "thick": 1.0, "glow": true},
+}
 
 
 func _ready() -> void:
@@ -17,7 +31,11 @@ func load_file() -> void:
 		volume = clampf(f.get_value("options", "volume", volume), 0.0, 1.0)
 		mouse = clampf(f.get_value("options", "mouse", mouse), 0.2, 3.0)
 		fullscreen = f.get_value("options", "fullscreen", fullscreen)
+		var g = f.get_value("options", "graphics", graphics)
+		if GRAPHICS.has(g):
+			graphics = g
 	apply()
+	apply_graphics()
 
 
 func save_file() -> void:
@@ -25,7 +43,29 @@ func save_file() -> void:
 	f.set_value("options", "volume", volume)
 	f.set_value("options", "mouse", mouse)
 	f.set_value("options", "fullscreen", fullscreen)
+	f.set_value("options", "graphics", graphics)
 	f.save(path)
+
+
+func look() -> Dictionary:
+	return GRAPHICS[graphics]
+
+
+func next_graphics() -> void:
+	var names := GRAPHICS.keys()
+	graphics = names[(names.find(graphics) + 1) % names.size()]
+	apply_graphics()
+
+
+## The parts that belong to the window. The island and the sun follow `graphics_changed`.
+func apply_graphics() -> void:
+	var g := look()
+	var view := get_viewport()
+	view.msaa_3d = g["msaa"]
+	view.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if g["fxaa"] else Viewport.SCREEN_SPACE_AA_DISABLED
+	view.scaling_3d_scale = g["scale"]
+	RenderingServer.directional_shadow_atlas_set_size(g["atlas"], true)
+	graphics_changed.emit()
 
 
 func apply() -> void:

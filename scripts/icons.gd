@@ -6,10 +6,34 @@ const PX := 72
 const LIST_SIZE := Vector2i(70, 22)
 
 var _views := {}
+var _warmed := false
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+
+
+## Get every picture and the things you meet first ready, a little each frame while the menu is up.
+## Otherwise the first look in the bag or the build menu freezes the game while they are all made.
+func warm(pieces: Array) -> void:
+	if _warmed or DisplayServer.get_name() == "headless":
+		return
+	_warmed = true
+	var jobs: Array[Callable] = []
+	for path in pieces:
+		jobs.append(get_model_icon.bind(path))
+	for r in Game.RECIPES + Game.COOKING:
+		jobs.append(get_list_icon.bind(r["item"]))
+	for id in Data.DEFS:
+		jobs.append(get_icon.bind(id))
+	for s in ["dry", "hit", "headshot", "explosion", "mag_in", "mag_out", "bolt", "pin", "shot_ak", "shot_carbine", "shot_pistol"]:
+		jobs.append(Fx.ready_sound.bind(s))
+	for path in ["res://assets/enemies/grunt.glb", "res://assets/enemies/runner.glb", "res://assets/enemies/brute.glb",
+			"res://assets/island/sack.glb", "res://assets/structures/legs.glb", "res://assets/structures/door.glb"]:
+		jobs.append(Models.ready_model.bind(path))
+	for job in jobs:
+		await get_tree().process_frame
+		job.call()
 
 
 func get_icon(id: String) -> Texture2D:

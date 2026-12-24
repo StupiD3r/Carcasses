@@ -93,6 +93,10 @@ static func order() -> Array:
 	return ORDER + SURVIVAL_ORDER if Game.survival() else ORDER
 
 
+static func all_models() -> Array:
+	return (ORDER + SURVIVAL_ORDER).map(model_path)
+
+
 static func model_path(kind: String) -> String:
 	return DIR + kind + (".tscn" if kind in SURVIVAL_ORDER else ".glb")
 
@@ -337,10 +341,14 @@ func _swing_door() -> void:
 	Game.noise(global_position, 6.0)
 	Fx.sound("mag_out", -4.0, 0.5)
 	var body := door as StaticBody3D
+	var island = get_tree().current_scene.island
 	body.collision_layer = 0  # don't shove anyone while it moves
+	island.forget_solid()
 	var t := create_tween()
 	t.tween_property(door, "rotation:y", 1.75 if is_open else 0.0, 0.3).set_trans(Tween.TRANS_SINE)
-	t.tween_callback(func(): body.collision_layer = LAYER)
+	t.tween_callback(func():
+		body.collision_layer = LAYER
+		island.forget_solid())
 
 
 func _light_fire() -> void:
