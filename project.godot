@@ -31,3 +31,8 @@ window/size/viewport_height=900
 
 3d/physics_engine="Jolt Physics"
 common/physics_interpolation=true
+
+[rendering]
+
+rendering_device/driver.windows="d3d12"
+rendering_device/d3d12/max_sampler_descriptors=2048

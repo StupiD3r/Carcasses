@@ -14,6 +14,8 @@ extends CharacterBody3D
 
 const Projectile = preload("res://scripts/projectile.gd")
 const Pickup = preload("res://scripts/pickup.gd")
+const Motion = preload("res://scripts/motion.gd")
+const PoseTweaks = preload("res://scripts/pose_tweaks.gd")
 const GRAVITY := 22.0
 
 const DIR := "res://assets/enemies/"  # each model is named after its type
@@ -67,6 +69,12 @@ var model: Node3D
 var model_scale := Vector3.ONE
 var anim := ""
 var anim_lock := 0.0
+var styles := 0              # ways of moving this kind has, 0 if it only has the clips it came with
+var style := 0
+var tweaks: PoseTweaks       # head turning and hits, on top of the clips
+var tweak_cd := 0.0
+var alert := 0.0             # counts down while it howls at the sight of you
+var last_push := Vector3.ZERO
 var hp_bar: MeshInstance3D
 var hover_phase := 0.0
 var charge_time := 0.0
@@ -140,6 +148,8 @@ func setup(day: int, kind: String, is_elite: bool = false) -> void:
 
 const LootContainer = preload("res://scripts/loot_container.gd")
 const LOOT_CHANCE := 0.18
+const MAX_CORPSES := 16
+static var corpses := []
 const BOSSES := ["boss", "colossus", "lich"]
 
 
@@ -199,6 +209,12 @@ func _ready() -> void:
 	model.rotation.y = PI  # the models face +Z; Godot's forward is -Z
 	model_scale = model.scale
 	add_child(model)
+	styles = Motion.equip(model, type)
+	if styles > 0:
+		style = randi() % styles
+	if not flying():
+		tweaks = PoseTweaks.new()
+		model.find_children("*", "Skeleton3D", true, false)[0].add_child(tweaks)
 	_base_glow()
 	_loop("idle")
 
@@ -235,15 +251,61 @@ func _loop(name: String, spd := 1.0) -> void:
 		return
 	if anim != name:
 		anim = name
-		Models.play(model, name, 1.0, 0.22)
+		var clip := _clip(name)
+		var ap := Models.anim_player(model)
+		if ap.has_animation(clip):
+			ap.play(clip, 0.3 if styles > 0 else 0.22)
+			ap.seek(randf() * ap.get_animation(clip).length)  # so a crowd isn't all in step
 	Models.anim_player(model).speed_scale = spd  # keeps pace even while a clip carries on
+
+
+## This one's own version of a clip, if its kind has them.
+func _clip(name: String) -> String:
+	if styles == 0:
+		return name
+	match name:
+		"idle", "walk", "chase", "alert", "stagger":
+			return "m/%s_%d" % [name, style]
+		"sprint":
+			return "m/run_%d" % style
+		"attack-melee-right":
+			return "m/attack%d_%d" % [randi() % 3, style]
+	return name
+
+
+## How fast to play a clip for its feet to keep up with the ground.
+func _pace_of(name: String, usual: float) -> float:
+	return Motion.paces.get("%s/%s" % [type, _clip(name).trim_prefix("m/")], usual)
+
+
+## The head turns to you once it has noticed something, and blows show. Close by only.
+func _tweak(delta: float) -> void:
+	if tweaks == null:
+		return
+	tweak_cd -= delta
+	if tweak_cd > 0.0:
+		return
+	tweak_cd = 0.1
+	var near: bool = target != null and is_instance_valid(target) and global_position.distance_to(target.global_position) < 32.0
+	tweaks.active = near
+	if not near:
+		return
+	var aware: bool = not Game.survival() or state == "chase" or notice > 0.15
+	var to := to_local(target.global_position + Vector3(0, 1.5, 0)) - Vector3(0, height * 0.9, 0)
+	var left := atan2(-to.x, -to.z)
+	if aware and not target.dead and absf(left) < 2.0:
+		tweaks.look = Vector2(clampf(left, -1.0, 1.0), clampf(-atan2(to.y, Vector2(to.x, to.z).length()), -0.45, 0.45))
+	else:
+		tweaks.look = Vector2.ZERO
 
 
 func _one_shot(name: String, spd := 1.0) -> void:
 	anim = name
-	anim_lock = Models.anim_length(model, name) / spd * 0.8
+	var clip := _clip(name)
+	anim_lock = Models.anim_length(model, clip) / spd * 0.8
 	Models.anim_player(model).speed_scale = 1.0
-	Models.play(model, name, spd, 0.08)
+	Models.anim_player(model).stop(true)  # so the same clip twice running starts again
+	Models.play(model, clip, spd, 0.08)
 
 
 ## Legs that match the ground covered: walk when slow, run when fast.
@@ -257,9 +319,13 @@ func _locomotion(delta: float, on_floor: bool) -> void:
 	elif n < 0.35:
 		_loop("idle")
 	elif running:
-		_loop("sprint", 1.0 if flying() else clampf(n / 3.9, 0.7, 1.7))
+		_loop("sprint", 1.0 if flying() else clampf(n / _pace_of("sprint", 3.9), 0.7, 1.7))
 	else:
-		_loop("walk", 1.0 if flying() else clampf(n / 1.5, 0.6, 1.8))
+		# Arms out once it's after you, and a longer stride for anything quicker than a wander.
+		var gait := "walk"
+		if styles > 0 and (state == "chase" or not Game.survival() or n > (1.2 if anim == "chase" else 1.5)):
+			gait = "chase"
+		_loop(gait, 1.0 if flying() else clampf(n / _pace_of(gait, 1.5), 0.5, 1.8))
 
 
 ## Turn towards a direction at a believable speed instead of snapping round.
@@ -357,6 +423,8 @@ func _physics_process(delta: float) -> void:
 	leap_cd -= delta
 	blink_cd -= delta
 	siege -= delta
+	alert -= delta
+	_tweak(delta)
 	if strike_t > 0.0:
 		strike_t -= delta
 		if strike_t <= 0.0 and stun <= 0.0:
@@ -416,6 +484,8 @@ func _physics_process(delta: float) -> void:
 			if piece:
 				_hit_piece(piece)
 				move = Vector3.ZERO
+	if alert > 0.0:
+		move = Vector3.ZERO
 	if move != Vector3.ZERO and not flying() and not leaping and charge_time <= 0.0:
 		move = _steer(move, dist, delta)  # a Colossus mid-charge is meant to crash into things
 	knock = knock.move_toward(Vector3.ZERO, 30.0 * delta)
@@ -534,6 +604,9 @@ func _start_chase() -> void:
 	notice = 1.0
 	lost = 0.0
 	last_seen = target.global_position
+	if styles > 0 and anim_lock <= 0.0 and stun <= 0.0 and hp == max_hp and global_position.distance_to(target.global_position) > 7.0:
+		alert = 0.5  # a moment's howl before it comes for you
+		_one_shot("alert", randf_range(1.0, 1.35))
 	Game.noise(global_position, 9.0, false)  # its groan stirs those around it
 
 
@@ -1002,6 +1075,11 @@ func take_damage(amount: float, push: Vector3, crit: bool = false, is_burn: bool
 		_start_chase()
 	push.y = 0
 	if push.length() > 0.01:
+		last_push = push.normalized()
+		if tweaks:
+			tweaks.hit(model.global_transform.basis.orthonormalized().inverse() * last_push, 4.5 if not is_boss() else 1.2)
+		if styles > 0 and hp > 0.0 and strike_t <= 0.0 and anim_lock <= 0.0 and amount > max_hp * 0.22:
+			_one_shot("stagger", 1.2)
 		var push_force := 8.0
 		match type:
 			"brute", "knight": push_force = 3.5
@@ -1070,11 +1148,45 @@ func _leave_corpse(world: Node) -> void:
 	world.add_child(model)
 	model.global_transform = xf
 	Models.set_overlay(model, null)
-	Models.play(model, "die", 1.4, 0.05)
+	if tweaks:
+		tweaks.active = false
+	var ap := Models.anim_player(model)
+	ap.speed_scale = 1.0
+	if styles > 0:
+		ap.play("m/die_" + _fall_way(), 0.08, randf_range(0.95, 1.15))
+	else:
+		Models.play(model, "die", 1.0 if type == "brute" or is_boss() else 1.2, 0.08)
 	var t := model.create_tween()
-	t.tween_interval(1.0)
-	t.tween_property(model, "scale", model.scale * 0.01, 0.35)
+	if flying():
+		t.tween_interval(1.0)
+		t.tween_property(model, "scale", model.scale * 0.01, 0.35)
+		t.tween_callback(model.queue_free)
+		return
+	# Settle onto the slope, lie there a while, then sink into the ground.
+	var under := get_world_3d().direct_space_state.intersect_ray(
+			PhysicsRayQueryParameters3D.create(xf.origin + Vector3(0, 0.6, 0), xf.origin - Vector3(0, 8, 0), 1 | BUILD_LAYER))
+	if not under.is_empty() and under["normal"].y > 0.5:
+		var lie := Basis(Quaternion(Vector3.UP, under["normal"])) * Basis(Vector3.UP, xf.basis.get_euler().y)
+		t.tween_property(model, "global_transform", Transform3D(lie.scaled_local(model_scale), under["position"]), 0.6)
+	corpses = corpses.filter(func(c): return is_instance_valid(c))
+	corpses.append(model)
+	if corpses.size() > MAX_CORPSES:
+		corpses.pop_front().queue_free()
+	t.tween_interval(20.0 if Game.survival() else 5.0)
+	t.tween_property(model, "position:y", -0.9 * height / 1.7, 2.5).as_relative().set_ease(Tween.EASE_IN)
 	t.tween_callback(model.queue_free)
+
+
+## Which way the last blow sends it, as it sees things.
+func _fall_way() -> String:
+	if last_push == Vector3.ZERO:
+		return ["front", "back", "left", "right"].pick_random()
+	var p := global_transform.basis.orthonormalized().inverse() * last_push
+	if absf(p.x) > absf(p.z) * 1.2:
+		return "left" if p.x < 0.0 else "right"
+	if p.z > 0.0:  # driven back from the front; now and then the knees just go
+		return "back" if randf() < 0.75 else "front"
+	return "front"
 
 
 func _end_flash() -> void:

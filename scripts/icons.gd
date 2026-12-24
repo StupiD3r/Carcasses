@@ -3,6 +3,7 @@ extends Node
 
 const Data = preload("res://scripts/item_data.gd")
 const PX := 72
+const Motion = preload("res://scripts/motion.gd")
 const LIST_SIZE := Vector2i(70, 22)
 
 var _views := {}
@@ -31,6 +32,8 @@ func warm(pieces: Array) -> void:
 	for path in ["res://assets/enemies/grunt.glb", "res://assets/enemies/runner.glb", "res://assets/enemies/brute.glb",
 			"res://assets/island/sack.glb", "res://assets/structures/legs.glb", "res://assets/structures/door.glb"]:
 		jobs.append(Models.ready_model.bind(path))
+	for type in Motion.STYLES:  # working out their movements takes a moment
+		jobs.append(Motion.prepare.bind(type))
 	for job in jobs:
 		await get_tree().process_frame
 		job.call()
