@@ -3,13 +3,15 @@ extends Node3D
 ## Lives under the camera. Each gun's numbers are in item_data.gd under "gun".
 
 const RANGE := 150.0
-const HEAD := 0.64           # part of an enemy's height above which a hit is a headshot
+const LONG_MAG := 1.42       # how much longer an extended magazine is
+const CAN_LENGTH := 0.19     # how far a suppressor sticks out
 const DRAW_TIME := 0.35
 const MASK := 1 | 4 | 16  # world, enemies
 
 var player
 var item = null              # the gun item being held, or null
 var stats := {}
+var tilt := 0.0             # how far the view rolls with a reload
 var aiming := false
 var aim := 0.0               # 0 = hip, 1 = on the sights
 var reload_t := -1.0         # seconds into the reload, or -1
@@ -29,16 +31,21 @@ var _root: Node3D
 var _mag: Node3D
 var _slide_node: Node3D
 var _arm_l: Node3D
+var _arm_r: Node3D
+var _mag_top := Vector3.ZERO  # where the magazine meets the gun
+var _dry := false            # reloading from empty, so it needs racking too
 var _flash: Node3D
 var _light: OmniLight3D
 var _flash_t := 0.0
+var _parts := {}             # what was fitted when it was last put together
 
 
 func hold(new_item) -> void:
-	if new_item == item:
+	if new_item == item and (item == null or item.parts == _parts):
 		return
 	item = new_item
 	reload_t = -1.0
+	tilt = 0.0
 	aiming = false
 	aim = 0.0
 	bloom = 0.0
@@ -47,7 +54,8 @@ func hold(new_item) -> void:
 		_root = null
 	if item == null:
 		return
-	stats = item.def()["gun"]
+	stats = item.gun()
+	_parts = item.parts.duplicate()
 	_draw_t = DRAW_TIME
 	_cd = 0.0
 	_build()
@@ -63,13 +71,18 @@ func _build() -> void:
 	var arms := Models.spawn(stats["arms"])
 	_root.add_child(arms)
 	_arm_l = arms.find_child("arm_l", true, false)
+	_arm_r = arms.find_child("arm_r", true, false)
+	if _mag is MeshInstance3D:
+		var box: AABB = _mag.get_aabb()
+		_mag_top = Vector3(0, box.end.y, box.get_center().z)
 	tint_sleeves(arms)
+	_fit_parts(body)
 	for mi in _root.find_children("*", "MeshInstance3D", true, false):
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	# Muzzle flash: a small glowing star and a light, shown for a moment per shot.
 	_flash = Node3D.new()
-	_flash.position = stats["muzzle"]
+	_flash.position = _muzzle()
 	_flash.visible = false
 	_root.add_child(_flash)
 	var m := StandardMaterial3D.new()
@@ -96,8 +109,49 @@ func _build() -> void:
 	_light.light_color = Color(1.0, 0.75, 0.4)
 	_light.light_energy = 0.8
 	_light.omni_range = 7.0
+	if _parts.has("muzzle"):
+		_flash.scale = Vector3.ONE * 0.35
+		_light.light_energy = 0.15
 	_flash.add_child(_light)
 	_pose(0.0)
+
+
+## Show the attachments on it.
+func _fit_parts(body: Node3D) -> void:
+	if _parts.has("mag") and _mag is MeshInstance3D:
+		# Longer from where it meets the gun. It goes in a holder, as reloading moves _mag about.
+		var holder := Node3D.new()
+		body.add_child(holder)
+		_mag.reparent(holder, false)
+		var stretch := Basis.from_scale(Vector3(1, LONG_MAG, 1))
+		_mag.transform = Transform3D(stretch, _mag_top - stretch * _mag_top)
+		_mag = holder
+	if _parts.has("muzzle"):
+		var can := Models.spawn(item.Data.DEFS[_parts["muzzle"]]["model"])
+		can.position = stats["muzzle"]
+		body.add_child(can)
+	if _parts.has("sight"):
+		if stats.has("scope_clears"):
+			var frame := body.find_child("body", true, false) as MeshInstance3D
+			var region: AABB = stats["scope_clears"]
+			frame.mesh = Models.take_apart(frame.mesh, func(box: AABB) -> int: return int(region.encloses(box)))[0]
+		var scope := Models.spawn(item.Data.DEFS[_parts["sight"]]["model"])
+		scope.position = stats["scope_at"]
+		body.add_child(scope)
+
+
+## The very end of the barrel, or of the suppressor on it.
+func _muzzle() -> Vector3:
+	return stats["muzzle"] - Vector3(0, 0, CAN_LENGTH if _parts.has("muzzle") else 0.0)
+
+
+## Looking through a scope, when the gun itself is out of the way.
+func scoped() -> bool:
+	return item != null and stats.has("zoom") and aim > 0.85
+
+
+func aim_fov() -> float:
+	return stats.get("zoom", 56.0)
 
 
 func tint_sleeves(arms: Node) -> void:
@@ -155,10 +209,12 @@ func fire() -> void:
 	var s := spread() * sqrt(randf())
 	var a := randf() * TAU
 	var dir := (-basis.z + basis.x * cos(a) * s + basis.y * sin(a) * s).normalized()
-	var muzzle := _root.to_global(stats["muzzle"])
-	Fx.tracer(muzzle, _trace(cam.global_position, dir))
+	Fx.tracer(_root.to_global(_muzzle()), _trace(cam.global_position, dir))
 
-	Fx.sound(stats["sound"], -4.0, randf_range(0.95, 1.05))
+	if _parts.has("muzzle"):
+		Fx.sound(stats["sound"], -15.0, randf_range(1.35, 1.45))
+	else:
+		Fx.sound(stats["sound"], -4.0, randf_range(0.95, 1.05))
 	Fx.shake(stats["kick"] * 9.0)
 	bloom = minf(bloom + stats["bloom"], 0.06)
 	_kick = 1.0
@@ -197,10 +253,10 @@ func _trace(from: Vector3, dir: Vector3) -> Vector3:
 
 
 func _hit(e, at: Vector3, dir: Vector3) -> void:
-	var head: bool = at.y > e.global_position.y + e.height * HEAD
+	var head: bool = e.is_headshot(at, dir)
 	var crit := randf() < Game.crit_chance()
 	var dmg: float = stats["damage"] * Game.damage_mult() * Game.combo_damage_mult()
-	dmg *= 1.0 + (1.0 if head else 0.0) + (1.0 if crit else 0.0)
+	dmg *= (Game.HEADSHOT if head else 1.0) + (1.0 if crit else 0.0)
 	var knock: Vector3 = e.knock
 	e.take_damage(dmg, dir, head or crit)
 	Game.on_enemy_hit(e, dmg, 0.35)
@@ -226,13 +282,23 @@ func start_reload() -> void:
 		Game.say("No %s. Craft some with TAB." % Game.item_name(stats["ammo"]), Color(1, 0.6, 0.5))
 		return
 	reload_t = 0.0
-	_cues = [[0.18, "mag_out"], [0.58, "mag_in"], [0.82, "bolt"]]
+	_dry = item.rounds <= 0
+	_cues = [[0.18, "mag_out"], [0.57, "mag_in"]]
+	if _dry:
+		_cues.append([0.79, "bolt"])
+
+
+## How far through the motions a reload is. With a round still in the gun there's nothing to rack, so
+## changing the magazine gets nearly all the time.
+func _stage() -> float:
+	var p := reload_t / reload_time()
+	return p if _dry else p * 0.72
 
 
 func _tick_reload(delta: float) -> void:
 	reload_t += delta
 	var p := reload_t / reload_time()
-	while not _cues.is_empty() and p >= _cues[0][0]:
+	while not _cues.is_empty() and _stage() >= _cues[0][0]:
 		Fx.sound(_cues.pop_front()[1], -6.0)
 	if p < 1.0:
 		return
@@ -290,26 +356,87 @@ func _pose(delta: float) -> void:
 	pos += Vector3(0, -0.05, 0.12) * _wall * (1.0 - k)
 	rot.x += _wall * 0.55 * (1.0 - k)
 
-	# Reload: tip the gun, drop the magazine, bring in a new one, rack it.
-	var pull := 0.0
+	tilt = 0.0
 	if reload_t >= 0.0:
-		var p := reload_t / reload_time()
-		var tip := smoothstep(0.0, 0.16, p) * (1.0 - smoothstep(0.84, 1.0, p))
-		rot += Vector3(0.22, 0.12, -0.42) * tip
-		pos += Vector3(-0.03, 0.02, 0.0) * tip
-		pull = smoothstep(0.16, 0.36, p) * (1.0 - smoothstep(0.42, 0.60, p))
-		_slide = maxf(_slide, smoothstep(0.76, 0.82, p) * (1.0 - smoothstep(0.86, 0.90, p)))
-		pos.z += 0.02 * smoothstep(0.76, 0.82, p) * (1.0 - smoothstep(0.86, 0.92, p))
+		var move := _pose_reload()
+		pos += move[0]
+		rot += move[1]
+	else:
+		for part in [_mag, _arm_l, _arm_r]:
+			if part:
+				part.transform = Transform3D.IDENTITY
 	_root.position = pos
 	_root.rotation = rot
-	if _mag:
-		_mag.position = Vector3(0, -0.34, 0.06) * pull
-	if _arm_l:
-		# The left hand goes with the magazine.
-		var reach := 0.0
-		if reload_t >= 0.0:
-			var p := reload_t / reload_time()
-			reach = smoothstep(0.05, 0.16, p) * (1.0 - smoothstep(0.62, 0.74, p))
-		_arm_l.position = (stats["to_mag"] as Vector3) * reach + Vector3(0, -0.34, 0.06) * pull
+	_root.visible = not scoped()
 	if _slide_node:
-		_slide_node.position.z = _slide * 0.032
+		# A pistol's slide stays back once it's empty.
+		var locked: bool = item.rounds <= 0 and not (reload_t >= 0.0 and _stage() > 0.80)
+		_slide_node.position.z = 0.032 if locked else _slide * 0.032
+
+
+## Up from a to b, then down again from c to d.
+func _hump(x: float, a: float, b: float, c: float, d: float) -> float:
+	return smoothstep(a, b, x) * (1.0 - smoothstep(c, d, x))
+
+
+## The shudder after something knocks the gun at a given point in the reload.
+func _jolt(p: float, at: float) -> float:
+	var t := (p - at) * reload_time()
+	return exp(-t * 13.0) * sin(t * 42.0) if t > 0.0 else 0.0
+
+
+## Roll the gun over, swap the magazine and, if it ran dry, rack it. Places the hands and magazine,
+## and returns how far the whole gun moves and turns.
+func _pose_reload() -> Array:
+	var p := _stage()
+	var pistol := _slide_node != null
+	var done := smoothstep(0.86, 1.0, reload_t / reload_time())
+	var rack := _dry and not pistol
+	var over := smoothstep(0.0, 0.14, p) * (1.0 - (smoothstep(0.60, 0.70, p) if rack else done))
+	var back := smoothstep(0.60, 0.70, p) * (1.0 - done) if rack else 0.0
+
+	# The magazine rocks out and goes down with the hand; a pistol's drops out by itself.
+	var off := Vector3.ZERO
+	var rock := 0.0
+	var hand := Vector3.ZERO
+	var reach := _hump(p, 0.04, 0.15, 0.61, 0.70)
+	var away := Vector3(-0.10, -0.42, 0.14)
+	if p < 0.38:
+		if pistol:
+			var t := maxf(p - 0.17, 0.0) / 0.21
+			off = Vector3(0, -0.75 * t * t, 0.06 * t)
+			rock = -0.5 * t * t
+			hand = away * smoothstep(0.08, 0.30, p)
+		else:
+			rock = 0.38 * smoothstep(0.15, 0.21, p)
+			off = away * pow(clampf((p - 0.19) / 0.16, 0.0, 1.0), 1.6)
+			hand = off
+	else:
+		# In at an angle, a moment to line it up, then home with a shove.
+		var near := Vector3(-0.004, -0.055, 0.006)
+		off = away.lerp(near, 1.0 - pow(1.0 - clampf((p - 0.38) / 0.14, 0.0, 1.0), 2.0))
+		off = off.lerp(Vector3.ZERO, pow(clampf((p - 0.535) / 0.035, 0.0, 1.0), 2.0))
+		rock = (0.0 if pistol else 0.32) * (1.0 - smoothstep(0.50, 0.57, p))
+		hand = off
+	var swing := Transform3D(Basis(Vector3.RIGHT, rock), _mag_top - Basis(Vector3.RIGHT, rock) * _mag_top)
+	if _mag:
+		_mag.transform = Transform3D(Basis.IDENTITY, off) * swing
+	if _arm_l:
+		var palm := Transform3D.IDENTITY if pistol else swing
+		_arm_l.transform = Transform3D(Basis.IDENTITY, hand) * Transform3D.IDENTITY.interpolate_with(palm, reach) \
+				* Transform3D(Basis.IDENTITY, (stats["to_mag"] as Vector3) * reach)
+
+	# The right hand leaves the grip to haul the bolt back and let it fly.
+	var haul := _hump(p, 0.735, 0.785, 0.80, 0.825) if rack else 0.0
+	if _arm_r:
+		_arm_r.position = (stats["to_bolt"] as Vector3) * _hump(p, 0.62, 0.72, 0.84, 0.94) + Vector3(0, 0, 0.075) * haul if rack else Vector3.ZERO
+
+	var shove := _jolt(p, 0.57)
+	var clack := _jolt(p, 0.80) if _dry else 0.0
+	var tug := _jolt(p, 0.17)
+	tilt = 0.022 * over - 0.018 * back + 0.006 * shove
+	return [
+		Vector3(-0.035, 0.035, 0.01) * over + Vector3(-0.05, 0.03, 0.03) * back
+			+ Vector3(0, 0.020 * shove - 0.012 * tug, 0.020 * haul - 0.018 * clack),
+		Vector3(0.26, 0.16, -0.46) * over + Vector3(0.12, 0.10, 0.34) * back
+			+ Vector3(0.07 * shove - 0.04 * tug + 0.05 * haul - 0.06 * clack, 0, -0.05 * shove)]

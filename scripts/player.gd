@@ -24,11 +24,16 @@ const Arrow = preload("res://scripts/arrow.gd")
 const Gun = preload("res://scripts/gun.gd")
 const Grenade = preload("res://scripts/grenade.gd")
 const Builder = preload("res://scripts/builder.gd")
-const WEAPONS := ["sword", "bow", "gun", "pistol"]  # keys 1 to 4
+const Swing = preload("res://scripts/swing.gd")
+## Keys 1 to 4: main weapon, secondary, melee, tools. "tool" is whichever of the axe and pickaxe is out.
+const SLOTS := [["gun", "bow"], ["pistol"], ["sword"], ["tool"]]
+const WEAPONS := ["gun", "bow", "pistol", "sword", "tool"]  # the order the mouse wheel goes through
+const TOOLS := ["axe", "pickaxe"]
+const NO_WEAPON := ["No rifle or bow. Find or craft one with TAB.", "No pistol. Find or craft one with TAB.", "", "No axe or pickaxe. Craft one with TAB."]
 
 var cam: Camera3D
 var ray: RayCast3D
-var hand: Node3D
+var hand: Swing
 
 var health := 100.0
 var stamina := 100.0
@@ -51,6 +56,8 @@ var dead := false
 var ui_open := false  # crafting menu / pause: no look, move or attack
 var aim_target = null
 var weapon := "sword"   # one of WEAPONS
+var tool_out := "axe"    # which tool "tool" means just now
+var swing_left := 0.0    # until the blow under way lands
 var gun: Gun
 var builder: Builder
 var grenade_cd := 0.0
@@ -89,8 +96,7 @@ func _ready() -> void:
 	cam.add_child(ray)
 
 	# Held item, bottom-right of the view.
-	hand = Node3D.new()
-	hand.position = Vector3(0.45, -0.35, -0.6)
+	hand = Swing.new()
 	cam.add_child(hand)
 	gun = Gun.new()
 	gun.player = self
@@ -116,16 +122,38 @@ func _hand_key() -> String:
 		return "mallet1"
 	if weapon == "bow":
 		return "bow%d" % Game.tool_tier("bow")
-	if aim_target and is_instance_valid(aim_target) and aim_target.is_in_group("resource"):
-		var tool: String = "axe" if aim_target.kind == "tree" else "pickaxe"
-		if Game.tool_tier(tool) > 0:
-			return "%s%d" % [tool, Game.tool_tier(tool)]
+	if weapon == "tool":
+		# The right one for what you're looking at, if you have it.
+		var wanted := _tool_for(aim_target)
+		if wanted != "" and Game.equip.has(wanted):
+			tool_out = wanted
+		elif not Game.equip.has(tool_out):
+			tool_out = _other_tool()
+		return "%s%d" % [tool_out, Game.tool_tier(tool_out)]
 	return "sword%d" % Game.tool_tier("sword")
+
+
+## The tool that works on something: "axe", "pickaxe", or "" if it isn't a tree or rock.
+func _tool_for(target) -> String:
+	if target == null or not is_instance_valid(target) or not target.is_in_group("resource"):
+		return ""
+	return target.DATA[target.kind]["tool"]
+
+
+func _other_tool() -> String:
+	return "pickaxe" if tool_out == "axe" else "axe"
+
+
+## Fists count as a melee weapon, so there is always one.
+func _has_weapon(w: String) -> bool:
+	if w == "tool":
+		return TOOLS.any(func(t): return Game.equip.has(t))
+	return w == "sword" or Game.equip.has(w)
 
 
 ## Guns only show while they are the chosen weapon and still worn.
 func _refresh_gun() -> void:
-	if weapon in ["gun", "pistol"] and not Game.equip.has(weapon):
+	if not _has_weapon(weapon):
 		weapon = "sword"
 	gun.hold(Game.equip.get(weapon) if weapon in ["gun", "pistol"] and not builder.active else null)
 	hand.visible = gun.item == null
@@ -149,7 +177,10 @@ func _refresh_hand(force := true) -> void:
 	var key := _hand_key()
 	if key == hand_key and not force:
 		return
+	if key != hand_key:
+		hand.draw()
 	hand_key = key
+	hand.let_go()
 	for c in hand.get_children():
 		c.queue_free()
 	var tool := key.left(key.length() - 1)
@@ -161,14 +192,13 @@ func _refresh_hand(force := true) -> void:
 		if tier > 0:
 			_string_bow(holder, tier)
 		return
-	# The haft stands in the fist, leaning forward and in towards the middle of the view.
-	holder.position = Vector3(-0.17, 0.05, 0.08)
-	holder.rotation = Vector3(-0.35, 0.18, 0.22)
-	_add_arms(holder, "arm_tool" if tier > 0 else "arm_fist")
+	var arm := _add_arms(holder, "arm_tool" if tier > 0 else "arm_fist")
+	var m: Node3D = null
 	if tier > 0:
-		var m := Models.spawn(Builder.Piece.DIR + "mallet.glb" if tool == "mallet" else "%s%s_%d.glb" % [ITEMS, tool, tier])
+		m = Models.spawn(Builder.Piece.DIR + "mallet.glb" if tool == "mallet" else "%s%s_%d.glb" % [ITEMS, tool, tier])
 		m.rotation.y = 0.45 if tool == "sword" else 0.8  # turned in the fist, so you see its side
 		holder.add_child(m)
+	hand.grip(holder, arm, m)
 
 
 func _add_arms(holder: Node3D, file: String) -> Node3D:
@@ -243,7 +273,7 @@ func _process(delta: float) -> void:
 	if dash_time > 0.0:
 		target_fov = BASE_FOV + 22.0
 	elif gun.aiming:
-		target_fov = 56.0
+		target_fov = gun.aim_fov()
 	elif Input.is_action_pressed("sprint") and Vector2(velocity.x, velocity.z).length() > WALK_SPEED * 1.1:
 		target_fov = BASE_FOV + 8.0
 	cam.fov = lerpf(cam.fov, target_fov, minf(real_delta * 10.0, 1.0))
@@ -251,7 +281,8 @@ func _process(delta: float) -> void:
 	if is_on_floor() and flat_speed > 1.0:
 		bob_time += delta * flat_speed * 1.6
 	var bob := Vector3(cos(bob_time) * 0.02, absf(sin(bob_time)) * 0.03, 0) * minf(flat_speed / WALK_SPEED, 1.5)
-	hand.position = Vector3(0.45, -0.35, -0.6) + bob
+	hand.pose(delta, bob)
+	cam.rotation.z = hand.tilt + gun.tilt
 	_pose_bow()
 
 
@@ -395,13 +426,16 @@ func _physics_process(delta: float) -> void:
 	attack_cd -= delta
 	grenade_cd -= delta
 	gun.tick(delta, controls)
+	if swing_left > 0.0:
+		swing_left -= delta
+		if swing_left <= 0.0:
+			_land_swing()
 	if builder.active:
 		builder.tick(delta, controls)
 	if controls:
-		for i in WEAPONS.size():
+		for i in SLOTS.size():
 			if Input.is_action_just_pressed("slot_%d" % (i + 1)):
-				builder.stop()
-				_pick_weapon(WEAPONS[i])
+				_pick_slot(i)
 		if Input.is_action_just_pressed("build"):
 			builder.toggle()
 		if Input.is_action_just_pressed("grenade"):
@@ -432,11 +466,21 @@ func _dash_strike() -> void:
 			Fx.hitstop(0.03)
 
 
-func _pick_weapon(w: String) -> void:
-	if w in ["gun", "pistol"] and not Game.equip.has(w):
-		Game.say("No %s. Find or craft one with TAB." % ("rifle" if w == "gun" else "pistol"), Color(1, 0.6, 0.5))
-		return
-	_set_weapon(w)
+## A number key. Pressing it again swaps between the two things on it, if you have both.
+func _pick_slot(slot: int) -> void:
+	var was_building := builder.active
+	builder.stop()
+	var have: Array = SLOTS[slot].filter(_has_weapon)
+	if have.is_empty():
+		Game.say(NO_WEAPON[slot], Color(1, 0.6, 0.5))
+	elif weapon == "tool" and have[0] == "tool" and not was_building:
+		if Game.equip.has(_other_tool()):
+			tool_out = _other_tool()
+			swing_left = 0.0
+			_refresh_hand()
+	else:
+		var next := 0 if was_building and weapon in have else have.find(weapon) + 1
+		_set_weapon(weapon if was_building and weapon in have else have[next % have.size()])
 
 
 ## Mouse wheel: next weapon you actually have. Melee is always there.
@@ -444,7 +488,7 @@ func _cycle_weapon(step: int) -> void:
 	var i := WEAPONS.find(weapon)
 	for n in WEAPONS.size():
 		i = wrapi(i + step, 0, WEAPONS.size())
-		if WEAPONS[i] == "sword" or Game.equip.has(WEAPONS[i]):
+		if _has_weapon(WEAPONS[i]):
 			_set_weapon(WEAPONS[i])
 			return
 
@@ -468,6 +512,7 @@ func _set_weapon(w: String) -> void:
 	if w == weapon:
 		return
 	weapon = w
+	swing_left = 0.0
 	charge = 0.0
 	charging = false
 	_refresh_hand()
@@ -521,20 +566,38 @@ func dash_ready() -> float:
 
 func get_aim_prompt() -> String:
 	if not builder.active and aim_target and is_instance_valid(aim_target) and aim_target.has_method("get_prompt"):
-		return aim_target.get_prompt()
+		return aim_target.get_prompt() + ("   [4] %s" % Game.TOOL_NAMES[_tool_for(aim_target)] if _needs_tool_out() else "")
 	return ""
 
 
+## Looking at a tree or rock with the right tool put away.
+func _needs_tool_out() -> bool:
+	return weapon != "tool" and Game.equip.has(_tool_for(aim_target))
+
+
+## The mallet's tap while building.
 func wave_tool() -> void:
-	var t := create_tween()
-	t.tween_property(hand, "rotation", Vector3(-1.1, 0.5, 0.3), 0.06)
-	t.tween_property(hand, "rotation", Vector3.ZERO, 0.18)
+	hand.start("mallet", 0.3)
+
+
+## Damage of what's in your hands. Tools do for a fight, but not as well as a proper weapon.
+func _melee_damage() -> float:
+	if weapon == "tool":
+		return maxf(Game.SWORD_DAMAGE[Game.tool_tier(tool_out)] * 0.7, Game.SWORD_DAMAGE[0])
+	return Game.SWORD_DAMAGE[Game.tool_tier("sword")]
 
 
 func _swing() -> void:
 	attack_cd = SWING_TIME / Game.attack_speed_mult()
-	wave_tool()
+	swing_left = attack_cd * Swing.LANDS
+	if weapon == "tool":
+		hand.start(tool_out, attack_cd)
+	else:
+		hand.start("sword" if Game.tool_tier("sword") > 0 else "fist", attack_cd)
 
+
+## The moment the blow reaches what's in front of you.
+func _land_swing() -> void:
 	# Cleave: hit every enemy in a cone in front of the camera.
 	var origin := cam.global_position
 	var fwd := -cam.global_transform.basis.z
@@ -552,7 +615,7 @@ func _swing() -> void:
 		var flat_to := Vector3(to.x, 0, to.z)
 		if flat_to.length() > 0.6 and flat_to.normalized().dot(flat_fwd) < CLEAVE_ANGLE:
 			continue
-		var dmg: float = Game.SWORD_DAMAGE[Game.tool_tier("sword")] * Game.damage_mult() * Game.combo_damage_mult()
+		var dmg: float = _melee_damage() * Game.damage_mult() * Game.combo_damage_mult()
 		var crit := randf() < Game.crit_chance()
 		if crit:
 			dmg *= 2.0
@@ -571,6 +634,10 @@ func _swing() -> void:
 		return
 
 	if aim_target and is_instance_valid(aim_target) and aim_target.has_method("harvest"):
+		hand.bite()
+		if _needs_tool_out():
+			Game.say("Press 4 for your %s" % Game.TOOL_NAMES[_tool_for(aim_target)].to_lower(), Color(1, 0.85, 0.6))
+			return
 		aim_target.harvest()
 		Fx.burst(ray.get_collision_point(), Color(0.8, 0.7, 0.5), 6, 3.0, 0.08)
 

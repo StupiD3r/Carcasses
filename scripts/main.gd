@@ -7,6 +7,7 @@ const Enemy = preload("res://scripts/enemy.gd")
 const Hud = preload("res://scripts/hud.gd")
 const Menu = preload("res://scripts/menu.gd")
 const Save = preload("res://scripts/save_game.gd")
+const Missions = preload("res://scripts/missions.gd")
 
 const DAWN := 0.08          # time of day when a run starts
 const DAY_LENGTH := 180.0   # seconds for a full day + night
@@ -32,6 +33,8 @@ var sun: DirectionalLight3D
 var env: Environment
 var sky_mat: ProceduralSkyMaterial
 var enemies: Node3D
+var missions: Missions
+var gone := false        # you've left the island, so there's nothing more to save
 
 var time_of_day := DAWN
 var is_night := false
@@ -59,6 +62,11 @@ func _ready() -> void:
 	add_child(player)
 	player.global_position = island.spawn_point()
 	player.died.connect(_on_player_died)
+
+	missions = Missions.new()
+	missions.main = self
+	missions.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(missions)
 
 	hud = Hud.new()
 	hud.player = player
@@ -217,6 +225,7 @@ func infected_count() -> int:
 
 ## The first time you come near a chunk, it has infected of its own.
 func _on_chunk_opened(tile: World.Island, fresh: bool) -> void:
+	missions.dress(tile)
 	if fresh and Game.survival():
 		_populate(tile)
 
@@ -244,6 +253,7 @@ func _resume(data: Dictionary) -> void:
 	Save.apply_game(data)
 	hud.start_run()
 	Save.apply_world(self, data)
+	missions.begin(data.get("missions", {}))
 	if not data.has("infected"):
 		_populate(island.tile_at(player.global_position.x, player.global_position.z))
 	_update_lighting()
@@ -253,7 +263,7 @@ func _resume(data: Dictionary) -> void:
 
 func save_run() -> void:
 	save_timer = AUTOSAVE
-	if Game.survival() and not hud.choosing() and not player.dead:
+	if Game.survival() and not hud.choosing() and not player.dead and not gone:
 		if not Save.write(self):
 			Game.say("Couldn't save your camp!", Color(1, 0.5, 0.4))
 
@@ -456,6 +466,28 @@ func _update_lighting() -> void:
 	env.ambient_light_energy = lerpf(0.62, 0.5, daylight)
 	env.ambient_light_color = Color(0.42, 0.52, 0.72).lerp(Color(0.78, 0.82, 0.86), daylight)
 	env.fog_light_color = horizon
+
+
+# --- Getting away ----------------------------------------------------------
+
+## On board: the end, unless you'd rather stay.
+func escape() -> void:
+	player.invuln = 99999.0
+	hud.fade_out(func(): hud.show_victory())
+
+
+func stay() -> void:
+	player.invuln = 3.0
+	missions.wave_off()
+	Game.say("You wave them off. The island is yours.", Color(1, 0.95, 0.7))
+	save_run()
+
+
+func leave_island() -> void:
+	gone = true
+	if Game.survival():
+		Save.erase()  # that camp's story is over
+	to_menu()
 
 
 func _on_player_died() -> void:

@@ -1057,6 +1057,21 @@ func _base_glow() -> void:
 	Models.set_overlay(model, ELITE_MAT if elite else EDGE_MAT)
 
 
+## Did a shot that met it here, going this way, strike the head? They stoop and sway, so this goes by
+## where the head really is. Drones have none, so the top of one counts.
+func is_headshot(at: Vector3, dir: Vector3) -> bool:
+	var bones: Skeleton3D = tweaks.get_skeleton() if tweaks else null
+	var bone := bones.find_bone("head") if bones else -1
+	if bone < 0:
+		return at.y > global_position.y + height * 0.64
+	var pose := bones.global_transform * bones.get_bone_global_pose(bone)
+	var size := height / 1.7
+	var middle := pose.origin + pose.basis.y.normalized() * 0.11 * size
+	dir = dir.normalized()
+	var along := maxf((middle - at).dot(dir), 0.0)
+	return (at + dir * along).distance_to(middle) < 0.19 * size
+
+
 func take_damage(amount: float, push: Vector3, crit: bool = false, is_burn: bool = false) -> void:
 	if hp <= 0.0:
 		return

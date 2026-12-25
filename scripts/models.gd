@@ -167,10 +167,9 @@ func _thin_leaves(mesh: Mesh, kept := LEAVES_KEPT, growth := LEAF_GROWTH) -> Arr
 	return out if thinned else null
 
 
-func _fewer_leaves(arrays: Array, kept: int, growth: float) -> Array:
-	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-	var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-	# Triangles that share a corner belong to the same leaf.
+## The separate parts a surface is made of, each as a list of where its triangles start in the index.
+## Triangles that share a corner belong to the same part.
+func _loose_parts(verts: PackedVector3Array, index: PackedInt32Array) -> Dictionary:
 	var spot := {}
 	var root := PackedInt32Array()
 	root.resize(verts.size())
@@ -186,9 +185,44 @@ func _fewer_leaves(arrays: Array, kept: int, growth: float) -> Array:
 		var a: int = find.call(index[t])
 		for k in [1, 2]:
 			root[find.call(index[t + k])] = a
-	var leaves := {}
+	var parts := {}
 	for t in range(0, index.size(), 3):
-		leaves.get_or_add(find.call(index[t]), []).append(t)
+		parts.get_or_add(find.call(index[t]), []).append(t)
+	return parts
+
+
+## A mesh taken apart: `sort` is given the box around each loose part and says which pile it goes on.
+## Returns pile -> mesh.
+func take_apart(mesh: Mesh, sort: Callable) -> Dictionary:
+	var out := {}
+	for s in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(s)
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		var piles := {}
+		var parts := _loose_parts(verts, index)
+		for r in parts:
+			var box := AABB(verts[index[parts[r][0]]], Vector3.ZERO)
+			for t: int in parts[r]:
+				for k in 3:
+					box = box.expand(verts[index[t + k]])
+			var pile: PackedInt32Array = piles.get_or_add(sort.call(box), PackedInt32Array())
+			for t: int in parts[r]:
+				pile.append_array([index[t], index[t + 1], index[t + 2]])
+			piles[sort.call(box)] = pile
+		for key in piles:
+			var part := arrays.duplicate()
+			part[Mesh.ARRAY_INDEX] = piles[key]
+			var m: ArrayMesh = out.get_or_add(key, ArrayMesh.new())
+			m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, part)
+			m.surface_set_material(m.get_surface_count() - 1, mesh.surface_get_material(s))
+	return out
+
+
+func _fewer_leaves(arrays: Array, kept: int, growth: float) -> Array:
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var leaves := _loose_parts(verts, index)
 	var keep := PackedInt32Array()
 	var n := 0
 	for r in leaves:

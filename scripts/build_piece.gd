@@ -77,7 +77,10 @@ var water := 1.0            # drinks in a rain barrel
 var flame: Node3D
 var tick := 0.0
 
+var posts: Array[Node3D] = [] # the uprights at its ends, which it may share with its neighbours
+
 static var HURT: Array[StandardMaterial3D] = []
+static var _apart := {}       # kind -> its model taken apart: the posts, and the rest
 
 
 ## The door leaf is its own body so it can swing; everything else about it is the doorway's.
@@ -110,6 +113,7 @@ func _ready() -> void:
 	collision_mask = 0
 	visual = Models.spawn(model_path(id))
 	add_child(visual)
+	_find_posts()
 	for s in shapes(id):
 		add_child(s)
 	match id:
@@ -140,6 +144,60 @@ func world_points() -> Array:
 
 func middle() -> Vector3:
 	return global_transform * (DEFS[id]["mid"] as Vector3)
+
+
+# --- Posts -----------------------------------------------------------------
+
+const POSTS_FIRST := ["pillar", "wall", "window", "doorway", "gable"]  # whose post is kept where several meet
+
+## Walls that meet each bring a post for the same corner. Two in one place flicker as they fight to be
+## seen, so they come off the wall, to be shown one at a time.
+func _find_posts() -> void:
+	if not id in POSTS_FIRST:
+		return
+	if id == "pillar":
+		visual.position.y = -0.02
+		posts.append(visual)
+		return
+	var whole: MeshInstance3D = visual.find_children("*", "MeshInstance3D", true, false)[0]
+	if not _apart.has(id):
+		_apart[id] = Models.take_apart(whole.mesh, func(box: AABB) -> int:
+			var x := box.get_center().x
+			var upright := box.size.y > G * 0.9 and box.size.x < 0.4 and absf(absf(x) - H) < 0.1
+			return int(signf(x)) if upright else 0)
+	for side: int in _apart[id]:
+		if side == 0:
+			whole.mesh = _apart[id][0]
+			continue
+		var post := MeshInstance3D.new()
+		post.mesh = _apart[id][side]
+		post.position.y = -0.02  # so its top isn't level with a floor above
+		post.set_meta("x", side * H)
+		visual.add_child(post)
+		posts.append(post)
+
+
+func _post_at(post: Node3D) -> Vector3:
+	return global_transform * Vector3(post.get_meta("x", 0.0), 0, 0)
+
+
+func shows_post(at: Vector3) -> bool:
+	return not gone and posts.any(func(p): return p.visible and _post_at(p).distance_to(at) < 0.25)
+
+
+## Show one post wherever several stand in the same place.
+static func share_posts(all: Array) -> void:
+	for kind in POSTS_FIRST:
+		for p in all:
+			if p.id == kind and kind != "pillar":
+				for post in p.posts:
+					post.visible = false
+	for kind in POSTS_FIRST:
+		for p in all:
+			if p.id != kind or kind == "pillar":
+				continue
+			for post in p.posts:
+				post.visible = not p.links.any(func(o): return is_instance_valid(o) and o.shows_post(p._post_at(post)))
 
 
 # --- Damage ----------------------------------------------------------------
@@ -233,6 +291,7 @@ static func settle(tree: SceneTree) -> void:
 					if not o in next:
 						next.append(o)
 		edge = next
+	share_posts(all)
 	for p in all:
 		if p.support < MIN_SUPPORT:
 			tree.create_timer(randf_range(0.15, 0.5), false).timeout.connect(p._give_way)

@@ -40,12 +40,12 @@ var markers: Array[Label] = []
 const MARKER_RANGE := 75.0
 const MAX_MARKERS := 8
 const HELP := {
-	"arcade": "WASD move   Shift sprint   Ctrl dash   Space jump   1-4 weapon   LMB attack   RMB aim   R reload   G grenade   X shockwave   E interact   Q eat   B build   TAB inventory",
-	"survival": "WASD move   Shift sprint   Ctrl sneak   Space jump   1-4 weapon   LMB attack   RMB aim   R reload   G grenade   E interact   Q eat / drink   B build   TAB inventory",
+	"arcade": "WASD move   Shift sprint   Ctrl dash   Space jump   1 main   2 sidearm   3 melee   4 tools\nLMB attack   RMB aim   R reload   G grenade   X shockwave   E interact   Q eat   B build   TAB inventory",
+	"survival": "WASD move   Shift sprint   Ctrl sneak   Space jump   1 main   2 sidearm   3 melee   4 tools\nLMB attack   RMB aim   R reload   G grenade   E interact   Q eat / drink   B build   TAB inventory",
 }
 const HINTS := {
-	"arcade": "Survive the nights. A boss rises every 3rd night. Chests and totems give stacking power-ups.",
-	"survival": "Stay fed, watered and rested, and build a camp to come home to. You have one life.",
+	"arcade": "Finish four missions to be rescued. A boss rises every 3rd night. Chests and totems give stacking power-ups.",
+	"survival": "Stay fed, watered and rested, build a camp, and finish four missions to be rescued. You have one life.",
 }
 var needs_box: VBoxContainer
 var seen_label: Label         # do the infected know you're here?
@@ -55,6 +55,10 @@ var help_label: Label
 var hint_label: Label
 var class_descs := {}         # class -> Label
 var new_run_button: Button
+var mission_label: Label
+var goal_marker: Label        # floats over the next mission, or sits at the edge of the screen towards it
+var victory_panel: PanelContainer
+var victory_label: Label
 var fade: ColorRect
 var fading := false
 
@@ -67,6 +71,10 @@ func _ready() -> void:
 	ui_theme = _make_theme()
 	root.theme = ui_theme
 	add_child(root)
+
+	var lens := GunHud.Lens.new()
+	lens.player = player
+	root.add_child(lens)
 
 	damage_flash = ColorRect.new()
 	damage_flash.color = Color(0.8, 0, 0, 0)
@@ -141,6 +149,15 @@ func _ready() -> void:
 	clock_label.size = Vector2(400, 60)
 	root.add_child(clock_label)
 
+	mission_label = _label(16)
+	mission_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	mission_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	mission_label.position = Vector2(-420, 120)
+	mission_label.size = Vector2(400, 60)
+	mission_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	mission_label.modulate = GOAL
+	root.add_child(mission_label)
+
 	# World markers for chests and totems.
 	marker_root = Control.new()
 	marker_root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -153,6 +170,12 @@ func _ready() -> void:
 		m.visible = false
 		marker_root.add_child(m)
 		markers.append(m)
+
+	goal_marker = _label(15)
+	goal_marker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	goal_marker.size = Vector2(160, 40)
+	goal_marker.modulate = GOAL
+	marker_root.add_child(goal_marker)
 
 	# Boss health, top centre.
 	boss_box = VBoxContainer.new()
@@ -198,7 +221,7 @@ func _ready() -> void:
 	# Messages, upper middle.
 	messages = VBoxContainer.new()
 	messages.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	messages.position = Vector2(-400, 150)
+	messages.position = Vector2(-400, 240)
 	messages.size = Vector2(800, 300)
 	messages.alignment = BoxContainer.ALIGNMENT_BEGIN
 	messages.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -209,7 +232,7 @@ func _ready() -> void:
 	help_label = help
 	help.modulate = Color(1, 1, 1, 0.7)
 	help.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	help.position = Vector2(20, -34)
+	help.position = Vector2(20, -56)
 	root.add_child(help)
 
 	fade = ColorRect.new()  # falling asleep
@@ -233,6 +256,13 @@ func _ready() -> void:
 	death_panel.get_child(0).add_child(death_label)
 	_button(death_panel.get_child(0), "New run", func(): main.restart())
 	_button(death_panel.get_child(0), "Main menu", func(): main.to_menu())
+
+	victory_panel = _panel(root, "You made it out")
+	victory_label = _label(20)
+	victory_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	victory_panel.get_child(0).add_child(victory_label)
+	_button(victory_panel.get_child(0), "Leave the island", func(): main.leave_island())
+	_button(victory_panel.get_child(0), "Stay and keep playing", _stay)
 
 	# On a layer of its own, so the rest of the HUD can stay hidden until the run starts.
 	var picker := CanvasLayer.new()
@@ -417,6 +447,33 @@ func _process(_delta: float) -> void:
 
 	prompt_label.text = player.get_aim_prompt() if not inventory.visible and player.gun.aim < 0.5 else ""
 	_update_markers()
+	_show_mission()
+
+
+const GOAL := Color(0.62, 1.0, 0.68)
+
+func _show_mission() -> void:
+	var m = main.missions
+	var going: bool = m.on and not m.finished()
+	mission_label.visible = going
+	goal_marker.visible = going
+	if not going:
+		return
+	var at: Vector3 = m.target()
+	var d: float = player.global_position.distance_to(at)
+	mission_label.text = "%s\n%s  ·  %d m\n%s" % [m.title(), main.island.area_name(at), d, m.detail()]
+	goal_marker.text = "▼\n%d m" % d
+	goal_marker.visible = d > 5.0 and player.gun.aim < 0.5
+	# On screen it hangs over the place; otherwise it waits at the edge, on the side to turn to.
+	var screen := marker_root.size
+	var there: Vector3 = player.cam.global_transform.affine_inverse() * at
+	var p: Vector2
+	if there.z < -0.1:
+		p = player.cam.unproject_position(at)
+	else:
+		p = Vector2(-1e5 if there.x < 0.0 else 1e5, screen.y * 0.45)
+	var edge := Rect2(Vector2(60, 230), screen - Vector2(120, 400))
+	goal_marker.position = p.clamp(edge.position, edge.end) - Vector2(80, 30)
 
 
 func _show_seen() -> void:
@@ -467,7 +524,7 @@ func _update_markers() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if player == null or player.dead or choosing() or fading:
+	if player == null or player.dead or choosing() or fading or victory_panel.visible:
 		return
 	if event.is_action_pressed("craft") and not pause_panel.visible:
 		if inventory.visible:
@@ -542,7 +599,7 @@ func _refresh_powerups() -> void:
 
 
 func _on_message(text: String, color: Color) -> void:
-	var l := _label(22)
+	var l := _label(17)
 	l.text = text
 	l.modulate = color
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -715,18 +772,36 @@ func _pick_class(id: String) -> void:
 	start_run()
 	player.health = Game.max_health()
 	player._refresh_hand(true)
+	main.missions.begin()
 	Game.say("You are the %s. Day 1 begins!" % Game.CLASSES[id]["name"], Color(1, 0.9, 0.5))
 	if Game.survival():
 		main.begin_survival()
+		Game.say("Four missions to get rescued: follow the green marker.", GOAL)
 		Game.say("Search crates and barrels for food, water and scrap.", Color(1, 0.95, 0.7))
 		Game.say("Press B to build. A Rain Barrel gives water, a Campfire cooks fish.", Color(1, 0.95, 0.7))
 		Game.say("Make a Bed behind walls and under a roof before nightfall.", Color(1, 0.95, 0.7))
 		Game.say("The infected hunt by sight and sound. Hold Ctrl to sneak.", Color(1, 0.95, 0.7))
 		return
+	Game.say("Four missions to get rescued: follow the green marker.", GOAL)
 	Game.say("Chop trees for wood, then press TAB for inventory and crafting.", Color(1, 0.95, 0.7))
 	Game.say("Press B to build walls and shelter before nightfall.", Color(1, 0.95, 0.7))
 	Game.say("Search crates and barrels for gear.", Color(1, 0.95, 0.7))
 	Game.say("Gold opens chests. Purple totems start challenges.", Color(1, 0.95, 0.7))
+
+
+func show_victory() -> void:
+	inventory.close()
+	victory_label.text = "Rescued on day %d.\nInfected killed: %d" % [Game.day, Game.kills]
+	victory_panel.visible = true
+	get_tree().paused = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func _stay() -> void:
+	victory_panel.visible = false
+	get_tree().paused = false
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	main.stay()
 
 
 func show_death(days: int) -> void:

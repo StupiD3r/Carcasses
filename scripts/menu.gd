@@ -9,7 +9,7 @@ const PALE := Color(0.88, 0.87, 0.80)
 
 const KEYS := [
 	["WASD", "Move"], ["Shift", "Sprint"], ["Ctrl", "Sneak (Arcade: dash)"], ["Space", "Jump"],
-	["1-4 / Wheel", "Change weapon"], ["Left mouse", "Attack / shoot"], ["Right mouse", "Aim (Arcade: dash without a gun)"], ["R", "Reload"],
+	["1", "Main weapon (again: rifle or bow)"], ["2", "Sidearm"], ["3", "Melee"], ["4", "Tools (again: axe or pickaxe)"], ["Wheel", "Next weapon"], ["Left mouse", "Attack / shoot"], ["Right mouse", "Aim (Arcade: dash without a gun)"], ["R", "Reload"],
 	["G", "Grenade"], ["X", "Shockwave (Arcade, full Fury)"], ["E", "Interact / loot"], ["Q", "Eat / drink"],
 	["B", "Build mode"], ["Tab", "Inventory and crafting"], ["Esc", "Pause"],
 ]

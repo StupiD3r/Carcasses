@@ -32,6 +32,8 @@ func _ready() -> void:
 		var m := StandardMaterial3D.new()
 		m.albedo_color = c
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.grow = true  # a hair bigger, so it doesn't flicker against what's already there
+		m.grow_amount = 0.006
 		m.emission_enabled = true
 		m.emission = Color(c.r, c.g, c.b) * 0.35
 		mats.append(m)

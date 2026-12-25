@@ -102,11 +102,16 @@ const RECIPES := [
 	{"item": "pistol", "cost": {"wood": 6, "scrap": 10}},
 	{"item": "ak", "cost": {"wood": 20, "scrap": 26}},
 	{"item": "carbine", "cost": {"scrap": 28, "gold": 35}},
+	{"item": "extmag", "cost": {"scrap": 14, "stone": 4}},
+	{"item": "suppressor", "cost": {"scrap": 18, "gold": 15}},
+	{"item": "scope", "cost": {"scrap": 14, "gold": 25}},
 	{"item": "ammo_9", "n": 30, "cost": {"stone": 3, "scrap": 2}},
 	{"item": "ammo_762", "n": 30, "cost": {"stone": 4, "scrap": 3}},
 	{"item": "ammo_556", "n": 30, "cost": {"stone": 4, "scrap": 3}},
 	{"item": "grenade", "cost": {"stone": 5, "scrap": 4}},
 ]
+
+const HEADSHOT := 4.0  # times the damage, for bullets and arrows
 
 # Damage per tool tier (index = tier).
 const HARVEST_DAMAGE := [1.0, 3.0, 5.0, 8.0]
@@ -315,6 +320,30 @@ static func gear_rank(item) -> float:
 func is_upgrade(item) -> bool:
 	var slot: String = item.def().get("slot", "")
 	return slot != "" and (not equip.has(slot) or gear_rank(item) > gear_rank(equip[slot]))
+
+
+# --- Rifle attachments -----------------------------------------------------
+
+## Fit a loose attachment to a rifle. Whatever was in its place goes back in the bag.
+func fit_part(rifle, item) -> void:
+	var kind: String = item.def()["part"]["kind"]
+	if rifle.parts.has(kind):
+		take_part(rifle, kind)
+	rifle.parts[kind] = item.id
+	say("%s fitted to the %s" % [item_name(item.id), item_name(rifle.id)], Color(1.0, 0.95, 0.6))
+	inventory_changed.emit()
+
+
+func take_part(rifle, kind: String) -> void:
+	var it = Item.make(rifle.parts[kind])
+	rifle.parts.erase(kind)
+	var extra: int = rifle.rounds - rifle.gun()["mag"]
+	if extra > 0:  # what no longer fits in the magazine
+		rifle.rounds -= extra
+		add_item(rifle.gun()["ammo"], extra, true)
+	if not stow(it):
+		drop_item(it)
+	inventory_changed.emit()
 
 
 func recipe_name(recipe: Dictionary) -> String:

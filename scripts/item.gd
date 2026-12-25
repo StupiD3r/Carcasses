@@ -11,6 +11,8 @@ var rot := false
 var hidden := false  # not searched yet
 var grid = null      # inv_grid.gd, for bags and vests
 var rounds := 0      # loaded in the magazine, for guns
+var parts := {}      # fitted to a rifle: "mag", "muzzle" or "sight" -> item id
+var _gun := {}       # its numbers with those counted in, worked out when first needed
 
 
 static func make(item_id: String, amount := 1):
@@ -29,13 +31,38 @@ func def() -> Dictionary:
 	return Data.DEFS[id]
 
 
+## A gun's numbers, with whatever is fitted to it.
+func gun() -> Dictionary:
+	if not def().has("gun"):
+		return {}
+	if _gun.is_empty() or _gun["parts"] != parts:
+		_gun = (def()["gun"] as Dictionary).duplicate()
+		_gun["parts"] = parts.duplicate()
+		for kind in parts:
+			var p: Dictionary = Data.DEFS[parts[kind]]["part"]
+			_gun["mag"] += p.get("rounds", 0)
+			_gun["damage"] *= p.get("damage", 1.0)
+			_gun["noise"] *= p.get("noise", 1.0)
+			_gun["aim_spread"] *= p.get("aim_spread", 1.0)
+			if p.has("zoom"):
+				_gun["zoom"] = p["zoom"]
+	return _gun
+
+
+func takes_parts() -> bool:
+	return def().get("slot", "") == "gun"
+
+
 func size() -> Vector2i:
 	var s: Vector2i = def()["size"]
 	return Vector2i(s.y, s.x) if rot else s
 
 
 func weight() -> float:
-	return float(def()["weight"]) * n + (grid.weight() if grid else 0.0)
+	var total: float = float(def()["weight"]) * n + (grid.weight() if grid else 0.0)
+	for kind in parts:
+		total += float(Data.DEFS[parts[kind]]["weight"])
+	return total
 
 
 ## True if grid `g` is this item's own storage, at any depth.

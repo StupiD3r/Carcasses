@@ -62,8 +62,12 @@ func _check_hits() -> bool:
 		if global_position.y < base.y - 0.2 or global_position.y > base.y + e.height + 0.2:
 			continue
 		hit[e.get_instance_id()] = true
-		e.take_damage(damage, velocity, crit)
-		Game.on_enemy_hit(e, damage)
+		var head: bool = e.is_headshot(global_position, velocity)
+		var dmg := damage * (Game.HEADSHOT if head else 1.0)
+		e.take_damage(dmg, velocity, crit or head)
+		Game.on_enemy_hit(e, dmg)
+		if head:
+			Fx.sound("headshot", -10.0, randf_range(0.95, 1.08))
 		var p := get_tree().get_first_node_in_group("player")
 		if p:
 			p.heal(Game.lifesteal() * 0.5)

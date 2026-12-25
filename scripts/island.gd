@@ -58,7 +58,7 @@ func _plan() -> void:
 	if planned:
 		return
 	planned = true
-	_find_camps()
+	find_camps()
 	if cell != Vector2i.ZERO:
 		await _pick_trees()
 
@@ -516,8 +516,14 @@ func _keep_clear(x: float, z: float) -> bool:
 	return Vector2(start.x - x, start.z - z).length() < 5.0  # nor on top of the player
 
 
-## Abandoned camps on flat ground, well apart. Each holds four things to search.
-func _find_camps() -> void:
+var _camps_found := false
+
+## Abandoned camps on flat ground, well apart. Each holds four things to search. Always the first thing
+## a chunk settles, so it can be asked for early.
+func find_camps() -> void:
+	if _camps_found:
+		return
+	_camps_found = true
 	var spots: Array[Vector3] = []
 	for gap in [50.0, 35.0, 22.0]:
 		for i in 60:

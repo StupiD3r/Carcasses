@@ -30,7 +30,9 @@ const SLOTS := {
 	"pickaxe": Rect2(240, 576, 210, 56),
 }
 const SLOT_NAMES := {"head": "HEAD", "body": "BODY", "rig": "VEST", "pack": "BACKPACK",
-	"gun": "RIFLE  3", "pistol": "SIDEARM  4", "sword": "MELEE  1", "bow": "BOW  2", "axe": "AXE", "pickaxe": "PICKAXE"}
+	"gun": "RIFLE  1", "pistol": "SIDEARM  2", "sword": "MELEE  3", "bow": "BOW  1", "axe": "AXE  4", "pickaxe": "PICKAXE  4"}
+
+const PART_KINDS := ["mag", "muzzle", "sight"]
 
 var player
 var container = null
@@ -190,7 +192,8 @@ func _hit(p: Vector2) -> Dictionary:
 
 
 func _recipe_rect(i: int) -> Rect2:
-	return Rect2(COL_RIGHT.position + Vector2(16, 44 + i * 25), Vector2(COL_RIGHT.size.x - 32, 23))
+	var step := minf(25.0, (COL_RIGHT.size.y - 50.0) / _recipes().size())
+	return Rect2(COL_RIGHT.position + Vector2(16, 44 + i * step), Vector2(COL_RIGHT.size.x - 32, step - 2.0))
 
 
 func _take_all_rect() -> Rect2:
@@ -215,8 +218,16 @@ func _drop_cell(pan: Dictionary) -> Vector2i:
 	return Vector2i(((mouse - grab - pan["pos"]) / CELL).round())
 
 
-## What dropping at the mouse would do: "move", "merge", "into", "equip", "drop" or "" (blocked).
+## The rifle at a point, if any, for an attachment to go on.
+func _rifle_at(p: Vector2):
+	var hit := _hit(p)
+	return hit["item"] if not hit.is_empty() and hit["item"].takes_parts() else null
+
+
+## What dropping at the mouse would do: "move", "merge", "into", "fit", "equip", "drop" or "" (blocked).
 func _drop_action() -> String:
+	if drag.def().has("part") and _rifle_at(mouse):
+		return "fit"
 	var s := _slot_at(mouse)
 	if s != "":
 		return "equip" if drag.def().get("slot", "") == s else ""
@@ -243,6 +254,8 @@ func _finish_drag() -> void:
 	var action := _drop_action()
 	var pan := _panel_at(mouse)
 	match action:
+		"fit":
+			_fit(item, drag_from, _rifle_at(mouse))
 		"equip":
 			if drag_from.get("slot", "") != item.def()["slot"]:
 				_equip(item, drag_from)
@@ -277,6 +290,14 @@ func _drop(item, from: Dictionary) -> void:
 	_detach(item, from)
 	Game.drop_item(item)
 	_changed()
+
+
+func _fit(item, from: Dictionary, rifle) -> void:
+	if rifle == null:
+		_on_status("Wear a rifle first, then fit this to it", Color(1, 0.6, 0.5))
+		return
+	_detach(item, from)
+	Game.fit_part(rifle, item)
 
 
 func _equip(item, from: Dictionary) -> void:
@@ -398,6 +419,8 @@ func _press(event: InputEventMouseButton) -> void:
 func _activate(item, from: Dictionary) -> void:
 	if is_instance_valid(container) and from.get("grid") == container.grid:
 		_take(item, from)
+	elif item.def().has("part"):
+		_fit(item, from, Game.equip.get("gun"))
 	elif is_instance_valid(container) and not item.def().has("slot") and not item.def().has("use"):
 		_quick_move(item, from)
 	elif from.has("grid") and item.def().has("slot"):
@@ -450,6 +473,10 @@ func _open_menu() -> void:
 		menu.add_item("Equip" if menu_from.has("grid") else "Take off", 1)
 	if menu_item.n > 1 and menu_from.has("grid"):
 		menu.add_item("Split", 2)
+	if d.has("part"):
+		menu.add_item("Fit to rifle", 4)
+	for kind in menu_item.parts:
+		menu.add_item("Remove %s" % Game.item_name(menu_item.parts[kind]), 10 + PART_KINDS.find(kind))
 	menu.add_item("Drop", 3)
 	menu.reset_size()
 	menu.position = DisplayServer.mouse_get_position()
@@ -476,6 +503,8 @@ func _on_menu(id: int) -> void:
 				_take(menu_item, menu_from)
 		2: _split(menu_item, menu_from)
 		3: _drop(menu_item, menu_from)
+		4: _fit(menu_item, menu_from, Game.equip.get("gun"))
+		_: Game.take_part(menu_item, PART_KINDS[id - 10])
 	menu_item = null
 
 
@@ -545,7 +574,7 @@ func _draw_gear() -> void:
 		var bg := Color(0.13, 0.14, 0.14)
 		if it:
 			bg = it.def()["color"]
-		if drag and drag.def().get("slot", "") == s:
+		if drag and (drag.def().get("slot", "") == s or (s == "gun" and it and drag.def().has("part"))):
 			bg = bg.lerp(Color(0.3, 0.8, 0.4), 0.4)
 		draw_rect(r, bg)
 		draw_rect(r, Color(0.36, 0.38, 0.37), false, 1.0)
@@ -556,6 +585,7 @@ func _draw_gear() -> void:
 			var sz := cells * k
 			draw_texture_rect(Icons.get_icon(it.id), Rect2(r.get_center() - sz * 0.5, sz), false, Color(1, 1, 1, 0.35 if it == drag else 1.0))
 			_draw_rounds(it, r, 1.0)
+			_draw_parts(it, r)
 	var w := Game.weight()
 	var over := w > Game.FREE_WEIGHT
 	var y := 664.0
@@ -630,7 +660,7 @@ func _draw_grid(pan: Dictionary) -> void:
 			s = Vector2i(s.y, s.x)
 		var c := Color(0.3, 0.9, 0.4, 0.3) if action == "move" else Color(0.95, 0.25, 0.2, 0.3)
 		var hr := Rect2(pos + Vector2(_drop_cell(pan)) * CELL, Vector2(s) * CELL)
-		if action in ["merge", "into"]:
+		if action in ["merge", "into", "fit"]:
 			c = Color(0.35, 0.65, 1.0, 0.4)
 			var mc: Vector2 = (mouse - pos) / CELL
 			var under = g.at(int(mc.x), int(mc.y))
@@ -667,16 +697,25 @@ func _draw_item(it, r: Rect2, rot: bool, alpha: float) -> void:
 ## Rounds loaded, in the corner of a gun.
 func _draw_rounds(it, r: Rect2, alpha: float) -> void:
 	if it.def().has("gun"):
-		var s := "%d/%d" % [it.rounds, it.def()["gun"]["mag"]]
+		var s := "%d/%d" % [it.rounds, it.gun()["mag"]]
 		var at := Vector2(r.position.x, r.end.y - 6)
 		draw_string_outline(font, at, s, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 5, 14, 4, Color(0, 0, 0, alpha))
 		_text(at, s, 14, Color(1, 0.95, 0.75, alpha), r.size.x - 5, HORIZONTAL_ALIGNMENT_RIGHT)
 
 
-func _gun_lines(id: String) -> PackedStringArray:
+## What's fitted to the rifle you're wearing, as little pictures along the bottom of its slot.
+func _draw_parts(it, r: Rect2) -> void:
+	var x := r.position.x + 5.0
+	for kind in it.parts:
+		var icon := Vector2(Icons.LIST_SIZE) * 0.8
+		draw_texture_rect(Icons.get_list_icon(it.parts[kind]), Rect2(Vector2(x, r.end.y - icon.y - 3.0), icon), false)
+		x += icon.x - 10.0
+
+
+func _gun_lines(id: String, it = null) -> PackedStringArray:
 	var out: PackedStringArray = []
 	if Game.ItemData.DEFS[id].has("gun"):
-		var g: Dictionary = Game.ItemData.DEFS[id]["gun"]
+		var g: Dictionary = it.gun() if it else Game.ItemData.DEFS[id]["gun"]
 		out.append("Damage %d, %d rounds a minute" % [roundi(g["damage"] * Game.damage_mult()), roundi(g["rate"] * 60.0)])
 		out.append("%d-round magazine, %s" % [g["mag"], Game.item_name(g["ammo"])])
 	return out
@@ -699,7 +738,13 @@ func _draw_tooltip() -> void:
 		var it = hit["item"]
 		id = it.id
 		lines.append(Game.item_desc(id))
-		lines.append_array(_gun_lines(id))
+		lines.append_array(_gun_lines(id, it))
+		for kind in it.parts:
+			lines.append("%s: %s" % [Game.ItemData.PART_NAMES[kind], Game.item_name(it.parts[kind])])
+		if it.takes_parts() and it.parts.is_empty():
+			lines.append("No attachments fitted")
+		if it.def().has("part"):
+			lines.append("Drag onto a rifle, or double-click, to fit it")
 		lines.append("%.1f kg" % it.weight())
 		if it.grid:
 			lines.append("Holds %d items" % it.grid.items.size())

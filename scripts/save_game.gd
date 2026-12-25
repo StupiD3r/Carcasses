@@ -47,7 +47,7 @@ static func write(main) -> bool:
 # --- Items -----------------------------------------------------------------
 
 static func _pack_item(it) -> Dictionary:
-	return {"id": it.id, "n": it.n, "x": it.x, "y": it.y, "rot": it.rot, "hidden": it.hidden, "rounds": it.rounds,
+	return {"id": it.id, "n": it.n, "x": it.x, "y": it.y, "rot": it.rot, "hidden": it.hidden, "rounds": it.rounds, "parts": it.parts,
 		"grid": _pack_grid(it.grid) if it.grid else {}}
 
 
@@ -59,6 +59,7 @@ static func _open_item(d: Dictionary):
 	var it = Item.make(d["id"], d["n"])
 	for k in ["x", "y", "rot", "hidden", "rounds"]:
 		it.set(k, d[k])
+	it.parts = d.get("parts", {}).duplicate()
 	if not d["grid"].is_empty():
 		it.grid = _open_grid(d["grid"])
 	return it
@@ -110,7 +111,7 @@ static func _collect(main) -> Dictionary:
 		"food": Game.needs.food, "water": Game.needs.water, "rest": Game.needs.rest,
 		"equip": equip, "pockets": _pack_grid(Game.pockets), "pouch": _pack_grid(Game.pouch),
 		"at": p.global_position, "yaw": p.rotation.y, "pitch": p.cam.rotation.x, "health": p.health, "stamina": p.stamina, "weapon": p.weapon,
-		"tiles": tiles, "built": built, "bags": bags,
+		"missions": main.missions.to_save(), "tiles": tiles, "built": built, "bags": bags,
 	}
 
 
