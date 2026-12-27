@@ -1,7 +1,9 @@
 """Builds Carcasses' six tactical survivors: mesh, vertex colours, rig, animations.
 
 Run:  blender --background --factory-startup --python build_characters.py -- <glb output folder>
-Writes characters.blend and preview renders next to this file, and one .glb per character.
+Set ONLY=pmc,nomad to build just those, and QUICK=1 to skip the .blend and the pictures.
+Writes characters.blend and preview renders next to this file, and one .glb per character: the
+full model (about 96,000 triangles), "mid" for further off and "far" for casting shadows.
 Characters face -Y in Blender (+Z in Godot) and stand about 1.8 m tall. The backpack is its own
 mesh ("pack") so it can be hidden. Colour and shading live in vertex colours, not textures.
 """
@@ -9,7 +11,7 @@ import bpy, bmesh, math, os, sys, random
 from mathutils import Vector, Matrix, Quaternion
 from mathutils.bvhtree import BVHTree
 import sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import surfaces
+import surfaces, flesh
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = sys.argv[sys.argv.index("--") + 1]
@@ -489,10 +491,11 @@ def cap_hat(color, dark, back=False):
     hshell([1.706, 1.728, 1.758, 1.785, 1.80], [.009, .013, .017, .022, .022], color, n=20, thick=.005, cap=(False, True), zfn=lambda d, t: .006 * t)
     hshell([1.702, 1.716], .013, dark, n=20, thick=.005)
     r = hring(1.71)
-    loft([(1.713, r[1] + .012, r[2] + .012, 0, r[4]), (1.716, r[1] + .012, r[2] + .040, 0, r[4]), (1.708, r[1] + .006, r[2] + .068, 0, r[4]), (1.698, r[1] - .010, r[2] + .084, 0, r[4])],
-         dark, "head", n=14, a0=-62, a1=62, step=0, thick=.007, zfn=lambda d, t: -.022 * (d / 62) ** 2 * (.4 + t))
+    loft([(1.717, r[1] + .012, r[2] + .012, 0, r[4]), (1.722, r[1] + .012, r[2] + .040, 0, r[4]), (1.718, r[1] + .006, r[2] + .066, 0, r[4]), (1.711, r[1] - .010, r[2] + .080, 0, r[4])],
+         dark, "head", n=14, a0=-62, a1=62, step=0, thick=.006, zfn=lambda d, t: -.006 * (d / 62) ** 2 * (.3 + t))
     ball(.007, (0, .004, 1.808), dark, "head", scale=(1, 1, .5), sub=1)
-    box((.040, .006, .026), (0, r[4] - r[2] - .022, 1.748), dark, "head", bevel=.004, rot=(-16, 0, 0))
+    r = hring(1.748)
+    box((.040, .006, .026), (0, r[4] - r[2] - .017, 1.748), dark, "head", bevel=.004, rot=(-16, 0, 0))
 
 
 def backpack(color, dark, size=1.0, roll=None, tall=False):
@@ -566,7 +569,7 @@ def scavenger():
     cloth, dark = "93806A", "6F5F4E"
     # Belted tunic with patches.
     jacket(cloth, dark, collar=False, hem=.885, pockets=False)
-    loft([(.90, .172, .124), (.85, .182, .134), (.80, .188, .140)], cloth, w_coat, n=28, a0=6, a1=354, sq=SQ, fold=.03, thick=.010, step=.025, grow=.004)
+    loft([(.90, .176, .130), (.85, .196, .154), (.80, .208, .170)], cloth, w_coat, n=28, a0=6, a1=354, sq=SQ, fold=.03, thick=.010, step=.025, grow=.004)
     ribbon([(on_torso(a, z, .010)[0], (math.sin(math.radians(a)), -math.cos(math.radians(a)), .1)) for a, z in
             [(-52, 1.435), (-40, 1.38), (-24, 1.31), (-6, 1.235), (12, 1.17), (30, 1.10), (48, 1.04), (66, .99)]], .042, .012, BROWN_D, w_torso)
     pouch(-24, 1.19, (.085, .012, .08), dark, grow=.004)
@@ -579,7 +582,10 @@ def scavenger():
     hands(BROWN_D, sides=(R,))
     hands(SKIN_D, sides=(L,), skin=SKIN_D, cuff=False)
     # Watch and a wrap on the bare arm.
-    loft([(.972, .037, .039, *arm_at(L, .972)), (.948, .035, .037, *arm_at(L, .948))], BLACK, "forearm.L", n=12, step=0, thick=.006)
+    loft([(.972, .042, .044, *arm_at(L, .972)), (.948, .040, .042, *arm_at(L, .948))], BLACK, "forearm.L", n=12, step=0, thick=.006)
+    x, y = arm_at(L, .960)
+    rod((x + .040, y, .960), (x + .049, y, .960), .017, .016, STEEL, "forearm.L", 14, "hard")
+    rod((x + .046, y, .960), (x + .0496, y, .960), .0135, .0135, "15181C", "forearm.L", 14, "hard")
     trousers("6B5E4F", "574C40", pads="4C443B")
     boots("4A3C31")
     hshell([1.722, 1.745, 1.770], .007, "3A2C22", a0=-75, a1=75, n=12, thick=.004, fold=.03)
@@ -593,19 +599,21 @@ def scavenger():
 
 
 def pmc():
+    flesh.BODY.update(hidden=True, wear=.2)
     set_torso(1.05)
     head(iris="50606C")
     base, dark, gear = "48494D", "37393D", "303236"
     mask(BLACK, full=True)
     # Ballistic glasses.
-    hshell([1.668, 1.686, 1.704], .016, "15181C", a0=-68, a1=68, n=16, thick=.004, kind="hard")
+    hshell([1.656, 1.684, 1.712], .017, "15181C", a0=-68, a1=68, n=16, thick=.004, kind="hard")
     hshell([1.690, 1.701], .012, BLACK, a0=66, a1=294, n=14, thick=.004)
     # High-cut helmet with rails, shroud and headset.
     cut = lambda d, t: (1 - t) * (-.030 * smooth((min(d % 360, 360 - d % 360) - 95) / 60) + .012 * smooth((min(d % 360, 360 - d % 360) - 40) / 30) * (1 - smooth((min(d % 360, 360 - d % 360) - 95) / 30)))
     hshell([1.712, 1.735, 1.760, 1.785, 1.80], [.024, .030, .034, .040, .040], gear, n=24, thick=.008, cap=(False, True), zfn=lambda d, t: cut(d, t) + .016 * t, kind="hard")
-    box((.040, .014, .040), (0, -.130, 1.758), BLACK, "head", bevel=.005, rot=(-14, 0, 0), kind="hard")
+    r = hring(1.758)
+    box((.040, .014, .040), (0, r[4] - r[2] - .036, 1.758), BLACK, "head", bevel=.005, rot=(-14, 0, 0), kind="hard")
     for s in (L, R):
-        box((.012, .110, .022), (.108 * s, .010, 1.742), BLACK, "head", bevel=.004, rot=(0, -8 * s, 0), kind="hard")
+        box((.012, .110, .022), ((hring(1.742)[1] + .034) * s, .010, 1.742), BLACK, "head", bevel=.004, rot=(0, -8 * s, 0), kind="hard")
         rod((.076 * s, .010, 1.672), (.108 * s, .010, 1.672), .036, .031, gear, "head", 14, "hard")
         rod((.107 * s, .010, 1.672), (.112 * s, .010, 1.672), .020, .018, dark, "head", 12, "hard")
         ribbon([((.080 * s, -.030, 1.70), (s, 0, 0)), ((.076 * s, -.045, 1.62), (s, -.3, 0)), ((.050 * s, -.085, 1.560), (s, -1, -.5))], .012, .004, CHAR, "head")
@@ -653,7 +661,8 @@ def raider():
     hair("2B1D16")
     mask(RUST, fold=.03)
     loft([(1.605, .078, .094, 0, -.010), (1.575, .094, .106, 0, -.012), (1.54, .106, .112, 0, -.008), (1.50, .118, .116, 0, -.002), (1.472, .122, .112, 0, .004)], RUST, "spine", n=26, fold=.07, step=.013, thick=.008)
-    box((.150, .016, .150), (0, -.128, 1.405), "6E2D25", "spine", top=(1.05, 1), bevel=.006, rot=(6, 45, 0))
+    loft([(1.482, .120, .112, 0, .002), (1.462, .160, .142, 0, .002), (1.440, .208, .170, 0, .002)], "6E2D25", "spine", a0=-32, a1=32, sq=SQ, step=.013, thick=.006, fold=.02,
+         zfn=lambda d, t: -.115 * t * (1 - abs(d) / 32))
     # Undershirt, open vest, bare arms.
     jacket("4C4640", "3C3732", collar=False, zip_=False, pockets=False)
     sleeves("4C4640", "3C3732", "none", bulk=1.0)
@@ -665,7 +674,7 @@ def raider():
         pouch(33 * s, 1.165, (.100, .034, .115), dark, grow=.026, flap=vest, button=STEEL)
         pouch(74 * s, 1.16, (.095, .030, .110), dark, grow=.026, flap=vest)
         # Forearm wraps.
-        loft([(1.045, .046, .049, *arm_at(s, 1.045)), (1.0, .043, .046, *arm_at(s, 1.0)), (.95, .037, .040, *arm_at(s, .95))], "57493C", w_arm(s), n=12, step=.018, fold=.05, thick=.005)
+        loft([(1.045, .054, .057, *arm_at(s, 1.045)), (1.0, .049, .052, *arm_at(s, 1.0)), (.95, .043, .046, *arm_at(s, .95))], "57493C", w_arm(s), n=12, step=.018, fold=.05, thick=.005)
     rod((-.10, -.138, 1.40), (-.10, -.150, 1.30), .010, .008, STEEL, "spine", 6, "hard")
     hands(BLACK, SKIN)
     trousers("574B40", "443A32", bulk=1.03, pads="3B332D")
@@ -717,6 +726,7 @@ def explorer():
 
 
 def nomad():
+    flesh.BODY.update(hidden=True)
     set_torso(1.0)
     head(SKIN, iris="6A7A80")
     coat, dark, inner = "43403F", "322F2F", "2A2829"
@@ -725,7 +735,7 @@ def nomad():
     # Long coat, open down the front.
     loft([(z, *tring(z)[1:]) for z in (1.0, 1.08, 1.16, 1.25, 1.34, 1.41, 1.455, 1.485)], coat, w_torso, n=32, a0=17, a1=343, sq=SQ, grow=.016, fold=.02, thick=.011, step=.03)
     tail = lambda d, t: t ** 4 * .030 * math.sin(math.radians(d) * 9)
-    loft([(1.01, .176, .128), (.92, .190, .142, 0, .004), (.78, .212, .168, 0, .012), (.62, .234, .192, 0, .022), (.46, .254, .214, 0, .032), (.36, .264, .226, 0, .038)],
+    loft([(1.01, .188, .140), (.92, .206, .158, 0, .004), (.78, .212, .168, 0, .012), (.62, .234, .192, 0, .022), (.46, .254, .214, 0, .032), (.36, .264, .226, 0, .038)],
          coat, w_coat, n=40, a0=22, a1=338, sq=.9, fold=.030, thick=.010, step=.04, zfn=tail, seed=4)
     for a in (19, -19):
         ribbon([(on_torso(a, z, .024)[0], (math.sin(math.radians(a)), -1, 0)) for z in (1.02, 1.10, 1.20, 1.30, 1.40, 1.45)], .040, .008, dark, w_torso)
@@ -744,7 +754,7 @@ def nomad():
     pouch(46, .995, (.070, .040, .085), BROWN_D, grow=.040, flap=inner)
     pouch(-46, .995, (.085, .044, .095), BROWN_D, grow=.040, flap=inner)
     ribbon([(on_torso(a, z, .030)[0], (math.sin(math.radians(a)), -math.cos(math.radians(a)), .1)) for a, z in [(48, 1.32), (30, 1.25), (12, 1.18), (-8, 1.11), (-28, 1.05), (-44, 1.02)]], .034, .010, BROWN_D, w_torso)
-    trousers("38353A", "2B292D", pads="2A282B")
+    trousers("38353A", "2B292D", cargo=False, pads="2A282B")
     boots("332B27", "151314")
 
 
@@ -950,19 +960,32 @@ def make_materials():
 
 CAST = [("survivor", survivor), ("scavenger", scavenger), ("pmc", pmc), ("raider", raider), ("explorer", explorer), ("nomad", nomad)]
 
+BUILT, WANTED = 120000, 96000      # triangles each is modelled with, and what is left once flat stretches are thinned out
+MID, FAR = 9000, 2600      # the copy seen from further off, and the one that casts the shadow
+
 def main():
+    flesh.install(sys.modules[__name__])      # the same building blocks, in high detail
+    only = [x for x in os.environ.get("ONLY", "").split(",") if x]
     for o in list(bpy.data.objects):
         bpy.data.objects.remove(o)
-    random.seed(7)
     scene = bpy.context.scene
     scene.render.fps = 30
     os.makedirs(OUT, exist_ok=True)
     make_materials()
     built = []
     for name, fn in CAST:
-        parts.clear()
-        fn()
+        if only and name not in only:
+            continue
+        def build():
+            flesh.BODY.update(calm=True)
+            fn()
+        flesh.tuned(name, build, BUILT)
         ob, meshes = rig(name)
+        flesh.trimmed(meshes, WANTED)
+        parts.clear()
+        for m in meshes:
+            flesh.soften(m.data)
+        meshes += [flesh.thinner(meshes, "mid", MID), flesh.thinner(meshes, "far", FAR)]
         acts = animate(ob)
         ad = ob.animation_data
         ad.action = None
@@ -983,11 +1006,17 @@ def main():
                                   export_animations=True, export_animation_mode='NLA_TRACKS', export_yup=True,
                                   export_vertex_color='ACTIVE')
         surfaces.finish(os.path.join(OUT, name + ".glb"), "characters")
-        tris = sum(len(p.vertices) - 2 for m in meshes for p in m.data.polygons)
         zs = [v.co.z for m in meshes for v in m.data.vertices]
-        print("BUILT %s tris=%d height=%.2f..%.2f" % (name, tris, min(zs), max(zs)))
+        print("BUILT %-9s tris=%s step=%.1f mm height=%.2f..%.2f" % (name, " ".join("%s:%d" % (m.name, flesh.count([m])) for m in meshes), flesh.STEP * 1000, min(zs), max(zs)))
+        for m in meshes:
+            if m.name in ("mid", "far", "pack"):
+                m.hide_render = m.name != "pack"
+                m.name = m.data.name = name + "_" + m.name      # frees the plain name, which the game goes by, for the next one
         built.append(ob)
         ob.location.x = (len(built) - 3.5) * .92
+
+    if "QUICK" in os.environ:      # just the models
+        return
 
     def light(loc, energy, size, col):
         d = bpy.data.lights.new("light", 'AREA')
@@ -1045,18 +1074,12 @@ def main():
     for half, x in (("a", -1.38), ("b", 1.38)):
         shoot("preview_close_%s.png" % half, (x, -11.2, 1.6), (x, 0, 1.36), (1500, 700))
     cd.lens = 70
-    if "QUICK" in os.environ:
-        built_views = []
-    else:
-        built_views = built
-    for ob in built_views:
+    for ob in built:
         show(ob, "idle", 0, 155)
-    if built_views:
-        shoot("preview_back.png", (0, -11.2, 1.35), (0, 0, .93))
-    for ob, (c, f) in zip(built_views, [("walk", 0), ("sprint", 0), ("emote-yes", 9), ("attack-melee-right", 5), ("walk", 8), ("sprint", 5)]):
+    shoot("preview_back.png", (0, -11.2, 1.35), (0, 0, .93))
+    for ob, (c, f) in zip(built, [("walk", 0), ("sprint", 0), ("emote-yes", 9), ("attack-melee-right", 5), ("walk", 8), ("sprint", 5)]):
         show(ob, c, f, -38)
-    if built_views:
-        shoot("preview_motion.png", (0, -11.2, 1.35), (0, 0, .93))
+    shoot("preview_motion.png", (0, -11.2, 1.35), (0, 0, .93))
     for ob in built:
         show(ob, "idle", 0, 0)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(HERE, "characters.blend"))

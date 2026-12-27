@@ -16,8 +16,8 @@ NOSE = False          # while on, cloth is lifted over the nose
 RAW = False           # while on, parts are left smooth, to be melted together and finished afterwards
 SMALLEST = 5          # fewest pieces round or along anything
 bc = None
-PLAIN = {"ribs": 0.0, "muscle": 0.0, "hidden": False, "wear": 1.0}
-BODY = dict(PLAIN)    # how starved or strong the bare skin looks, whether the whole head is covered, and how beaten the metal is
+PLAIN = {"ribs": 0.0, "muscle": 0.0, "hidden": False, "wear": 1.0, "calm": False}
+BODY = dict(PLAIN)    # how starved or strong the bare skin looks, whether the whole head is covered, how beaten the metal is, and whether the eyes are calm
 KEEP = ("bake_ao", "loft", "box", "rod", "ball", "ribbon", "extrude_x", "finish", "hands", "boots", "head", "hair", "trousers", "hring", "hshell", "mask")
 
 
@@ -714,7 +714,7 @@ def head(skin=None, brow="33261E", iris="4A5A4C", sick=False, jaw=0.0, gore="3C1
     """A sculpted face. `sick` is for the infected, whose faces show: a slack open mouth, hollow cheeks and sores."""
     skin = skin or bc.SKIN
     loft([(1.47, .056, .058, 0, .008), (1.52, .053, .055, 0, .004), (1.58, .053, .056, 0, .002)], skin, "head", kind="skin")
-    fine = .0034 if sick else .0042
+    fine = .0034 if sick else .0050 if BODY["calm"] else .0042
     k, long = skull()
     t = np.linspace(0, long[-1], 400)                            # rows lie closer where the face is
     thick = np.cumsum(1 + 1.1 * np.exp(-((curve(t, long, k)[:, 0] - 1.655) / .045) ** 2))
@@ -737,7 +737,7 @@ def head(skin=None, brow="33261E", iris="4A5A4C", sick=False, jaw=0.0, gore="3C1
         tall = tall * ease((z - 1.650) / .012)                    # it stays under the mask
     d += tall * np.exp(-(x / wide) ** 2) * face + .004 * g(.012, 1.654, .005, .006) - .007 * g(.0062, 1.6485, .0032, .0030)
     d -= .003 * f * np.exp(-((x - .018 - (1.655 - z) * .55) / .0045) ** 2) * (z < 1.657) * (z > 1.612) * face       # from nose to mouth
-    ex, ez = (x - .031) / .0135, (z - 1.687 - .06 * (x - .031)) / .0062
+    ex, ez = (x - .031) / .0135, (z - 1.687 - .06 * (x - .031)) / (.0047 if BODY["calm"] else .0062)
     e = np.sqrt(ex ** 2 + ez ** 2)
     d += .0042 * np.exp(-((e - 1.40) / .45) ** 2) * face - .0095 * ease(((1.20 if sick else 1.02) - e) / .45) * face
     c = np.repeat(rgb(skin)[None], len(p), 0)
@@ -786,6 +786,16 @@ def head(skin=None, brow="33261E", iris="4A5A4C", sick=False, jaw=0.0, gore="3C1
         look = Vector((.10 * s, -1, -.04)).normalized()           # milky, with a dark edge
         for r, out, c in ((.0068, .0098, "3A332A"), (.0060, .0105, iris), (.0026, .0125, "14100E")):
             ball(r, eye + look * out, c, "head", (1, .55, 1), "skin")
+        if BODY["calm"]:                                          # lids that lie on the eye, almond-shaped
+            side, rise = np.radians(np.linspace(-98, 98, 27)), np.linspace(0, 1, 9)
+            slit = np.maximum(0, np.cos(side * 1.25)) ** .8
+            for top in (1, -1):
+                edge = np.radians(17 if top > 0 else -21) * slit + math.radians(3) * np.sin(side) * s
+                up = edge + (top * math.radians(88) - edge) * rise[:, None] ** 1.3
+                r = .0146 + .0008 * np.exp(-(rise[:, None] / .16) ** 2)
+                q = np.stack([r * np.cos(up) * np.sin(side), -r * np.cos(up) * np.cos(side), r * np.sin(up)], -1).reshape(-1, 3) + np.array(eye)
+                rim = 1 - (.45 if top > 0 else .22) * np.repeat(np.exp(-(rise / .10) ** 2), len(side))
+                emit(q, sheet(len(rise), len(side), False, top < 0), skin, "head", "skin", 0.0, .90 * rim)
         if brow and not BODY["hidden"]:
             rnd = random.Random(7 + s)
             for i in range(46):                                   # eyebrows, hair by hair
@@ -869,3 +879,84 @@ def bake_ao(meshes, rays=18, dist=.22):
         c = c.reshape(-1, 4)
         c[:, :3] *= k[:, None]
         col.foreach_set("color", c.ravel())
+
+
+# --- Getting the size right -------------------------------------------------
+
+def count(meshes): return sum(len(p.vertices) - 2 for m in meshes for p in m.data.polygons)
+
+
+def tuned(name, build, wanted):
+    """Build it at whatever fineness gives the triangles wanted. Returns what build() does."""
+    global STEP
+    STEP = .011
+    for _ in range(3):
+        for ob, _, _ in bc.parts:
+            bpy.data.objects.remove(ob)
+        bc.parts.clear()
+        SKINS.clear()
+        random.seed(sum(map(ord, name)))
+        BODY.update(PLAIN)
+        st = build()
+        n = count([ob for ob, _, _ in bc.parts])
+        if abs(n / wanted - 1) < .06:
+            break
+        STEP = max(.004, min(.028, STEP * (n / wanted) ** .62))
+    return st
+
+
+def trimmed(meshes, wanted):
+    """Bring them down to `wanted` triangles between them. Flat stretches give theirs up first."""
+    ratio = wanted / count(meshes)
+    for m in meshes if ratio < 1 else []:
+        d = m.modifiers.new("Trim", 'DECIMATE')
+        d.ratio = ratio
+        bpy.context.view_layer.objects.active = m
+        bpy.ops.object.modifier_move_to_index(modifier="Trim", index=0)
+        bpy.ops.object.modifier_apply(modifier="Trim")
+
+
+def soften(me):
+    """Skin has no hard edges, and cloth only where it's cut."""
+    me.set_sharp_from_angle(angle=math.radians(60))
+    skin = {i for i, m in enumerate(me.materials) if m.name == "t_skin"}
+    smooth = {k for p in me.polygons if p.material_index in skin for k in p.edge_keys}
+    for e in me.edges:
+        if e.use_edge_sharp and e.key in smooth:
+            e.use_edge_sharp = False
+
+
+def thinner(meshes, name, wanted):
+    """One copy of it all, with about `wanted` triangles, on the same bones."""
+    copies = []
+    for part in meshes:
+        m = part.copy()
+        m.data = part.data.copy()
+        bpy.context.collection.objects.link(m)
+        copies.append(m)
+    m = copies[0]
+    if len(copies) > 1:
+        bpy.ops.object.select_all(action='DESELECT')
+        for c in copies:
+            c.select_set(True)
+        bpy.context.view_layer.objects.active = m
+        bpy.ops.object.join()
+    m.name = m.data.name = name
+    if name == "far":
+        bm = bmesh.new()
+        bm.from_mesh(m.data)
+        trim = bm.verts.layers.float["trim"]
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if v[trim] > .5], context='VERTS')
+        bm.to_mesh(m.data)
+        bm.free()
+    d = m.modifiers.new("Slim", 'DECIMATE')
+    d.ratio = wanted / count([m])
+    bpy.context.view_layer.objects.active = m
+    bpy.ops.object.modifier_move_to_index(modifier="Slim", index=0)
+    bpy.ops.object.modifier_apply(modifier="Slim")
+    soften(m.data)
+    if name == "far":          # just inside the body, or its shadow would fall on the body itself
+        n = [v.normal.copy() for v in m.data.vertices]
+        for v, q in zip(m.data.vertices, n):
+            v.co -= q * .012
+    return m

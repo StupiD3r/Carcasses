@@ -695,67 +695,11 @@ SIZES = {"grunt": 75, "runner": 75, "brute": 85, "bomber": 80, "spitter": 80, "k
 MID, FAR = 9000, 2600      # the copy seen from further off, and the one that casts the shadow
 
 
-def count(meshes): return sum(len(p.vertices) - 2 for m in meshes for p in m.data.polygons)
-
-
-def start(name, fn):
-    for ob, _, _ in bc.parts:
-        bpy.data.objects.remove(ob)
-    bc.parts.clear()
-    flesh.SKINS.clear()
-    random.seed(sum(map(ord, name)))
+def fresh(fn):
+    """The bones back where they belong first: some of the cast move them."""
     for k, v in BASE.items():
         setattr(bc, k, v)
-    flesh.BODY.update(flesh.PLAIN)
     return fn()
-
-
-def tuned(name, fn):
-    """Build it at whatever fineness gives the triangles wanted."""
-    flesh.STEP = .011
-    for _ in range(3):
-        st = start(name, fn)
-        n = count([ob for ob, _, _ in bc.parts])
-        if abs(n / (SIZES[name] * 1000) - 1) < .06:
-            break
-        flesh.STEP = max(.004, min(.028, flesh.STEP * (n / (SIZES[name] * 1000)) ** .62))
-    return st
-
-
-def soften(me):
-    """Skin has no hard edges, and cloth only where it's cut."""
-    me.set_sharp_from_angle(angle=math.radians(60))
-    skin = {i for i, m in enumerate(me.materials) if m.name == "t_skin"}
-    smooth_ = {k for p in me.polygons if p.material_index in skin for k in p.edge_keys}
-    for e in me.edges:
-        if e.use_edge_sharp and e.key in smooth_:
-            e.use_edge_sharp = False
-
-
-def thinner(body, name, wanted):
-    """A copy with about `wanted` triangles on the same bones."""
-    m = body.copy()
-    m.data = body.data.copy()
-    m.name = m.data.name = name
-    bpy.context.collection.objects.link(m)
-    if name == "far":
-        bm = bmesh.new()
-        bm.from_mesh(m.data)
-        trim = bm.verts.layers.float["trim"]
-        bmesh.ops.delete(bm, geom=[v for v in bm.verts if v[trim] > .5], context='VERTS')
-        bm.to_mesh(m.data)
-        bm.free()
-    d = m.modifiers.new("Slim", 'DECIMATE')
-    d.ratio = wanted / count([m])
-    bpy.context.view_layer.objects.active = m
-    bpy.ops.object.modifier_move_to_index(modifier="Slim", index=0)
-    bpy.ops.object.modifier_apply(modifier="Slim")
-    soften(m.data)
-    if name == "far":          # just inside the body, or its shadow would fall on the body itself
-        n = [v.normal.copy() for v in m.data.vertices]
-        for v, q in zip(m.data.vertices, n):
-            v.co -= q * .012
-    return m
 
 
 def main():
@@ -777,13 +721,13 @@ def main():
     for name, fn in CAST:
         if only and name not in only:
             continue
-        st = tuned(name, fn)
+        st = flesh.tuned(name, lambda: fresh(fn), SIZES[name] * 1000)
         ob, meshes = rig(name, st.get("bones"))
         bc.parts.clear()
         body = meshes[0]
         if "bones" not in st:
-            soften(body.data)
-        meshes = [body, thinner(body, "mid", MID), thinner(body, "far", FAR)]
+            flesh.soften(body.data)
+        meshes = [body, flesh.thinner([body], "mid", MID), flesh.thinner([body], "far", FAR)]
         acts = make_clips(ob, drone_clips(st) if "bones" in st else body_clips(st))
         ad = ob.animation_data
         ad.action = None
@@ -804,7 +748,7 @@ def main():
                                   export_animations=True, export_animation_mode='NLA_TRACKS', export_yup=True, export_vertex_color='ACTIVE')
         surfaces.finish(os.path.join(bc.OUT, name + ".glb"), "enemies")
         zs = [v.co.z for m in meshes for v in m.data.vertices]
-        print("BUILT %-9s tris=%s step=%.1f mm z=%.2f..%.2f" % (name, " ".join(str(count([m])) for m in meshes), flesh.STEP * 1000, min(zs), max(zs)))
+        print("BUILT %-9s tris=%s step=%.1f mm z=%.2f..%.2f" % (name, " ".join(str(flesh.count([m])) for m in meshes), flesh.STEP * 1000, min(zs), max(zs)))
         for m in meshes[1:]:
             m.hide_render = True
             m.name = name + "_" + m.name      # frees the plain name, which the game goes by, for the next one

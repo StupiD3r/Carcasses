@@ -24,7 +24,7 @@ func spawn(path: String) -> Node3D:
 	if path.contains("/characters/") or path.contains("/enemies/") or path.contains("/items/") or path.contains("/structures/") or path.contains("/island/") or path.contains("/landmarks/"):
 		_use_vertex_colors(node)
 	_use_surfaces(node, HELD if path.contains("/guns/") or path.contains("/items/") else 1.0)
-	if path.contains("/enemies/"):
+	if path.contains("/enemies/") or path.contains("/characters/"):
 		_lighten_body(node)
 	var ap := anim_player(node)
 	if ap:
@@ -149,7 +149,7 @@ func set_tree_range(part: GeometryInstance3D) -> void:
 
 const BODY_DETAIL := 0.22  # of the distance where trees turn simple, for each metre of height
 
-## Enemies come drawn three times over on the same bones: in full detail for up close, "mid" for further
+## People and enemies come drawn three times over on the same bones: in full detail for up close, "mid" for further
 ## off, and "far", which is only ever seen as the shadow.
 func _lighten_body(node: Node3D) -> void:
 	var mid: MeshInstance3D = node.find_child("mid", true, false)
