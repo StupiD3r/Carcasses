@@ -11,7 +11,11 @@ import bpy
 from mathutils import Vector, Matrix, Quaternion, noise
 import build_characters as bc
 from build_characters import *
-import surfaces
+import surfaces, flesh
+import numpy as np
+
+flesh.install(bc)          # the same building blocks, in high detail
+from build_characters import *
 
 SICK, SICK_D, GORE = "7C7860", "5E5B48", "3C1210"
 IRON, IRON_D, RUSTY, HAZ = "5A5C5E", "3E4042", "6B4632", "8A7434"
@@ -24,12 +28,16 @@ def grime(amount=.5, color=GORE, top=9.0, seed=0.0, scale=5.0):
     """Blotchy dirt or dried blood over everything built so far, below height `top`."""
     c = [srgb(int(color[i:i + 2], 16) / 255) for i in (0, 2, 4)]
     for ob, _, _ in bc.parts:
+        n = len(ob.data.vertices)
+        p, o = np.zeros(n * 3), np.zeros(n * 4)
         at = ob.data.color_attributes["Col"].data
-        for v in ob.data.vertices:
-            n = noise.noise(v.co * scale + Vector((seed, seed * 2, 0))) + .4 * noise.noise(v.co * scale * 3.1)
-            k = amount * smooth((n - .12) / .35) * (1 if v.co.z < top else 0)
-            o = at[v.index].color
-            at[v.index].color = (*(lerp(o[i], c[i], k) for i in range(3)), 1)
+        ob.data.vertices.foreach_get("co", p)
+        at.foreach_get("color", o)
+        p, o = p.reshape(-1, 3), o.reshape(-1, 4)
+        k = flesh.cloud(p * scale + (seed, seed * 2, 0), 41) + .4 * flesh.cloud(p * scale * 3.1, 42) + .25 * flesh.cloud(p * scale * 11, 43)
+        k = amount * flesh.ease((k - .20) / .45) * flesh.ease((top - p[:, 2]) / .10)
+        o[:, :3] += (np.array(c) - o[:, :3]) * k[:, None]
+        at.foreach_set("color", o.ravel())
 
 
 def bulk_up(torso=1.0, arms=1.0, legs=1.0, head_=1.0):
@@ -98,28 +106,27 @@ def held(s, hold, build):
 
 
 def sick_face(skin=SICK, bald=True, jaw=.0):
-    head(skin, brow="4A4438" if not bald else SICK_D, iris="D8DCC0")
-    for s in (L, R):
-        box((.040, .012, .012), (.031 * s, -.0905, 1.671), "5B4A44", "head", bevel=.004, rot=(20, 0, 8 * s), kind="skin")
-        box((.012, .030, .040), (.058 * s, -.066, 1.642), SICK_D, "head", bevel=.005, rot=(0, 0, 30 * s), kind="skin")
-    z = 1.622 - jaw
-    box((.050, .016, .024 + jaw), (0, -.096, z), "1C0B0A", "head", bevel=.006)
-    for k in range(5):
-        box((.0065, .006, .008), (-.016 + .008 * k, -.1045, z + .010 + jaw / 2), "B5AA8C", "head", bevel=.001)
-        if k % 2:
-            box((.006, .006, .007), (-.016 + .008 * k, -.1045, z - .010 - jaw / 2), "A89C7E", "head", bevel=.001)
-    box((.036, .012, .030), (.004, -.090, z - .034), GORE, "head", bevel=.005)
+    head(skin, brow="4A4438" if not bald else None, iris="A6A68A", sick=True, jaw=jaw, gore=GORE)
+    z, half = 1.622 - jaw * .6, .0085 + jaw * .62
+    rnd = random.Random(3)
+    for up in (1, -1):                      # gums, and crooked teeth with gaps
+        flesh.tube([(.021 * math.sin(a), -.069 - .016 * math.cos(a), z + up * half) for a in (-1.3, -.9, -.45, 0, .45, .9, 1.3)], [.0050] * 7, "4A1C1A", "head", "skin")
+        for k in range(8):
+            if rnd.random() < .2:
+                continue
+            a, n = (k - 3.5) * .30, rnd.uniform(.0062, .0098)
+            top_ = Vector((.0205 * math.sin(a), -.071 - .0165 * math.cos(a), z + up * (half - .001)))
+            tip = top_ + Vector((rnd.uniform(-.0012, .0012), rnd.uniform(-.001, .001), -up * n))
+            flesh.tube([top_, top_.lerp(tip, .5), top_.lerp(tip, .85), tip], [.0025, .0029, .0024, .0010], rnd.choice(["B5AA8C", "9E9070", "8A7A58"]), "head", "skin", 6, .7, (math.sin(a), -math.cos(a), 0))
+    flesh.tube([(0, -.060, z - half * .5), (0, -.076, z - half * .3), (.002, -.086, z - half * .55)], [.011, .010, .004], "5A2624", "head", "skin", 9, .5)
 
-
-def bare_torso(skin):
-    loft([tring(z) for z in (.90, .97, 1.04, 1.11, 1.18, 1.25, 1.32, 1.38, 1.42, 1.455, 1.49, 1.515)], skin, w_torso, n=28, sq=SQ, fold=.006, kind="skin")
 
 
 def claws(s, color="3A342A"):
     x, y = arm_at(s, .935)
     for k in range(4):
-        p = Vector((x - .010 * s, y - .052 + k * .0215, .782))
-        rod(p, p + Vector((-.006 * s, -.006, -.024)), .006, .001, color, "tips" + sd(s), 5, "hard")
+        p = Vector((x - .008 * s, y - .052 + k * .0218, (.779, .773, .775, .783)[k]))
+        flesh.tube([p, p + Vector((-.004 * s, -.004, -.010)), p + Vector((-.009 * s, -.005, -.019)), p + Vector((-.016 * s, -.005, -.026))], [.0056, .0050, .0034, .0004], color, "tips" + sd(s), "skin", 7)
 
 
 def gas_mask(color=BLACK, lens="2B3A36", filters=1):
@@ -162,10 +169,10 @@ def plate(deg, z, size, color, grow=.03, w="spine", tilt=0):
 # --- Infected --------------------------------------------------------------
 
 def grunt():
+    flesh.BODY.update(ribs=.35, muscle=.2)
     set_torso(.97)
     sick_face()
-    hair("3A332A")
-    hshell([1.722, 1.745, 1.770, 1.795], .007, "3A332A", a0=40, a1=350, n=16, thick=.004, fold=.05)
+    hair("3A332A", wild=True)
     jacket("6C6A5E", "504E45", zip_=False, pockets=False, a0=8, a1=352)
     loft([tring(z) for z in (.93, 1.0, 1.1, 1.2, 1.3, 1.4, 1.46)], "8C8570", w_torso, n=20, a0=-24, a1=24, sq=SQ, grow=.001)
     sleeves("6C6A5E", "504E45", "rolled", skin=SICK, sides=(L,))
@@ -181,16 +188,17 @@ def grunt():
 
 
 def runner():
+    flesh.BODY.update(ribs=1.0, muscle=.15)
     set_torso(.88)
     skin = "857A66"
     sick_face(skin, jaw=.012)
-    bare_torso(skin)
-    shell(.90, 1.36, .008, "4F3B38", n=26, thick=.007, fold=.02, zfn=lambda d, t: (.035 * math.sin(math.radians(d) * 5) + .02 * math.sin(math.radians(d) * 13)) * (1 - t))
+    flesh.bare_body(skin, .92)
+    shell(.90, 1.36, .015, "4F3B38", n=26, thick=.007, fold=.02, zfn=lambda d, t: (.035 * math.sin(math.radians(d) * 5) + .02 * math.sin(math.radians(d) * 13)) * (1 - t))
     for s in (L, R):
         ribbon([((.075 * s, -.112, 1.36), (0, -1, .2)), ((.085 * s, -.080, 1.45), (0, -.8, .8)), ((.088 * s, .0, 1.500), (0, 0, 1)), ((.085 * s, .075, 1.45), (0, .8, .8)), ((.078 * s, .105, 1.36), (0, 1, .3))], .045, .008, "4F3B38", w_torso)
         for z in (1.03, .99, .95):
             loft([(z + .022, .046, .050, *arm_at(s, z + .022)), (z - .020, .042, .046, *arm_at(s, z - .020))], "8F846C", w_arm(s), n=12, step=0, thick=.006, fold=.04, seed=z * 40)
-    sleeves(skin, skin, "none", skin=skin, bulk=.92)
+
     hands(skin, SICK_D, skin=skin, cuff=False)
     claws(L), claws(R)
     trousers("55524A", "403E38", bulk=.93, cargo=False)
@@ -202,32 +210,33 @@ def runner():
 
 
 def boss():
+    flesh.BODY.update(ribs=.15, muscle=1.0)
     set_torso(1.0)
     skin = "5C5845"
     sick_face(skin, jaw=.018)
-    bare_torso(skin)
-    sleeves(skin, skin, "none", skin=skin, bulk=1.06)
+    def swellings():           # muscle, spine ridges and growths, melted into one skin
+        for s in (L, R):
+            ball(.085, (.078 * s, -.070, 1.345), skin, "spine", (1, .62, .72), "skin")
+            ball(.080, (.105 * s, .020, 1.470), skin, "spine", (1.15, .9, .62), "skin")
+            ball(.075, (.085 * s, .080, 1.36), skin, "spine", (1, .55, 1.2), "skin")
+            for z in (1.09, 1.15, 1.21):
+                ball(.030, (.034 * s, -.106, z), skin, w_torso, (1.05, .5, .9), "skin", 1)
+        for k in range(9):
+            z = 1.06 + k * .048
+            ball(.024, (0, .112 + .012 * math.sin(k * .5), z), "6E674F", w_torso, (.8, 1, .8), "skin", 1)
+        rnd = random.Random(4)
+        for k in range(26):
+            a = rnd.uniform(0, 6.28)
+            ball(rnd.uniform(.014, .040), (-.150 + .06 * math.cos(a), .035 + .055 * math.sin(a), 1.455 + rnd.uniform(-.03, .035)), rnd.choice(["6E4A40", "7D5B4C", "8B6F5C"]), "spine", kind="skin", sub=2)
+    flesh.bare_body(skin, 1.06, swellings)
     hands(skin, SICK_D, skin=skin, cuff=False)
     claws(L), claws(R)
-    # Muscle, spine ridges and growths.
     for s in (L, R):
-        ball(.085, (.078 * s, -.070, 1.345), skin, "spine", (1, .62, .72), "skin")
-        ball(.080, (.105 * s, .020, 1.470), skin, "spine", (1.15, .9, .62), "skin")
-        ball(.075, (.085 * s, .080, 1.36), skin, "spine", (1, .55, 1.2), "skin")
-        for z in (1.09, 1.15, 1.21):
-            ball(.030, (.034 * s, -.106, z), skin, w_torso, (1.05, .5, .9), "skin", 1)
         # Broken manacles.
         loft([(1.0, .050, .054, *arm_at(s, 1.0)), (.955, .047, .051, *arm_at(s, .955))], IRON, "forearm" + sd(s), n=12, step=0, thick=.014, kind="hard")
         x, y = arm_at(s, .97)
         for k in range(5 if s == L else 3):
             box((.012, .026, .036) if k % 2 else (.026, .012, .036), (x + .058 * s, y, .955 - k * .030), IRON_D, "forearm" + sd(s), bevel=.004, kind="hard")
-    for k in range(9):
-        z = 1.06 + k * .048
-        ball(.024, (0, .112 + .012 * math.sin(k * .5), z), "6E674F", w_torso, (.8, 1, .8), "skin", 1)
-    rnd = random.Random(4)
-    for k in range(15):
-        a = rnd.uniform(0, 6.28)
-        ball(rnd.uniform(.016, .042), (-.150 + .06 * math.cos(a), .035 + .055 * math.sin(a), 1.455 + rnd.uniform(-.03, .035)), rnd.choice(["6E4A40", "7D5B4C", "8B6F5C"]), "spine", kind="skin", sub=2)
     # Harness torn from a restraint rig.
     straps("3B302A", sternum=False, width=.036)
     belt("3B302A", 1.0, IRON, grow=.012)
@@ -243,16 +252,17 @@ def boss():
 # --- Raiders ---------------------------------------------------------------
 
 def brute():
+    flesh.BODY.update(hidden=True)
     set_torso(1.04)
     head(SKIN_D)
     # Welded faceplate with a slit.
     mask("3A342F", full=True)
     crown("3A342F")
     hshell([1.575, 1.61, 1.66, 1.715, 1.76, 1.79], [.020, .026, .030, .030, .026, .012], IRON, a0=-80, a1=80, n=10, thick=.010, kind="hard")
-    box((.110, .020, .016), (0, -.132, 1.690), "0B0B0C", "head", bevel=.004)
-    for x in (-.03, 0, .03):
-        box((.010, .012, .040), (x, -.128, 1.620), "0B0B0C", "head", bevel=.003)
-    hshell([1.700, 1.722], .034, RUSTY, a0=78, a1=282, n=12, thick=.005)
+    hshell([1.680, 1.700], .0312, "0B0B0C", a0=-36, a1=36, thick=.002)
+    for a in (-17, 0, 17):
+        hshell([1.600, 1.640], .0295, "0B0B0C", a0=a - 3, a1=a + 3, thick=.002)
+    hshell([1.700, 1.722], .010, RUSTY, a0=78, a1=282, n=12, thick=.005)
     coat, dark = "5A4636", "3F3229"
     jacket(coat, dark, pockets=False)
     sleeves(coat, dark, "rolled", skin=SKIN_D, bulk=1.08)
@@ -280,6 +290,7 @@ def brute():
 
 
 def bomber():
+    flesh.BODY.update(hidden=True)
     set_torso(1.0)
     head(SKIN)
     mask("3A342F", full=True)
@@ -353,13 +364,14 @@ def spitter():
 
 
 def knight():
+    flesh.BODY.update(hidden=True, wear=.2)
     set_torso(1.06)
     head(SKIN)
     mask(BLACK, full=True)
     base, dark, gear = "3B3F45", "2C2F34", "25272B"
     # Riot helmet with a scratched visor.
-    hshell([1.655, 1.70, 1.735, 1.765, 1.79, 1.80], [.026, .032, .038, .044, .048, .048], gear, n=24, a0=72, a1=288, thick=.008, kind="hard")
-    hshell([1.728, 1.750, 1.772, 1.79, 1.80], [.036, .040, .044, .048, .048], gear, n=24, thick=.008, cap=(False, True), kind="hard")
+    hshell([1.655, 1.70, 1.735, 1.765, 1.79, 1.80], [.026, .032, .038, .044, .048, .048], gear, n=24, a0=72, a1=288, thick=.008, kind="hard", zfn=lambda d, t: .012 * t ** 3)
+    hshell([1.728, 1.750, 1.772, 1.79, 1.80], [.036, .040, .044, .048, .048], gear, n=24, thick=.008, cap=(False, True), kind="hard", zfn=lambda d, t: .012 * t ** 3)
     hshell([1.580, 1.62, 1.67, 1.735], [.044, .050, .052, .050], "525C60", a0=-74, a1=74, n=14, thick=.004, kind="hard")
     hshell([1.728, 1.748], .056, BLACK, a0=-80, a1=80, n=14, thick=.006, kind="hard")
     jacket(base, dark, pockets=False)
@@ -389,7 +401,7 @@ def knight():
         for z0, z1 in ((.555, .60), (1.515, 1.56)):
             loft([(z0, .448, .232, .07, -.215), (z1, .448, .232, .07, -.215)], BLACK, b, n=14, a0=-43, a1=43, step=0, thick=.020)
         loft([(1.33, .444, .226, .07, -.215), (1.45, .444, .226, .07, -.215)], "7F8C8E", b, n=8, a0=-24, a1=24, step=0, thick=.010, kind="hard")
-        loft([(.90, .444, .226, .07, -.215), (.955, .444, .226, .07, -.215)], "8C7B40", b, n=14, a0=-41, a1=41, step=0, thick=.008)
+        loft([(.90, .448, .230, .07, -.215), (.955, .448, .230, .07, -.215)], "8C7B40", b, n=14, a0=-41, a1=41, step=0, thick=.008)
         rod((.0, -.365, 1.17), (.15, -.365, 1.17), .013, .013, BLACK, b, 8, "hard")
     held(L, hold, shield)
     grime(.45, "4A4438", 9, 7.0, 5)
@@ -397,6 +409,7 @@ def knight():
 
 
 def vampire():
+    flesh.BODY.update(hidden=True)
     set_torso(.95)
     head("8E7A6A", iris="B0A070")
     coat, dark, wrap = "35302C", "26221F", "5A2822"
@@ -432,16 +445,16 @@ def vampire():
 
 
 def colossus():
+    flesh.BODY.update(hidden=True)
     set_torso(1.06)
     head(SKIN_D)
     mask(BLACK, full=True)
     # Bucket helm welded from plate.
     loft([(1.545, .118, .128, 0, -.004), (1.60, .122, .136, 0, -.006), (1.72, .122, .138, 0, -.004), (1.80, .114, .128, 0, 0), (1.835, .080, .092, 0, .004)], IRON, "head", n=10, step=0, thick=.012, cap=(False, True), kind="hard")
-    box((.150, .030, .020), (0, -.140, 1.700), "0A0A0B", "head", bevel=.004)
-    box((.026, .030, .230), (0, -.143, 1.665), RUSTY, "head", bevel=.006, kind="hard")
-    for x in (-.055, .055):
-        for z in (1.60, 1.625, 1.65):
-            box((.045, .014, .008), (x, -.136, z), "0A0A0B", "head", bevel=.002)
+    box((.026, .020, .230), (0, -.140, 1.665), RUSTY, "head", bevel=.006, kind="hard")
+    for z, tall, a, b in ((1.700, .010, 4, 36), (1.60, .004, 14, 33), (1.625, .004, 14, 33), (1.65, .004, 14, 33)):
+        for s in (L, R):
+            loft([(z - tall, .1232, .1392, 0, -.005), (z + tall, .1232, .1392, 0, -.005)], "070708", "head", n=-10, a0=min(a * s, b * s), a1=max(a * s, b * s), step=0, kind="hard")
     base, dark = "3E3A35", "2C2926"
     jacket(base, dark, pockets=False, collar=False)
     sleeves(base, dark, "long", bulk=1.06)
@@ -469,12 +482,12 @@ def colossus():
         box((.150, .040, .25), (x + .01 * s, y - .108, .72), IRON, "leg" + sd(s), bevel=.012, rot=(3, 0, 0), kind="hard")
         x, y = leg_at(s, .50)
         ball(.066, (x, y - .070, .52), RUSTY, "shin" + sd(s), (1, .7, 1), "hard")
-        loft([(.45, .088, .094, *leg_at(s, .45)), (.17, .070, .078, *leg_at(s, .17))], IRON_D, "shin" + sd(s), n=8, step=0, thick=.012, kind="hard")
+        loft([(.45, .096, .102, *leg_at(s, .45)), (.17, .080, .088, *leg_at(s, .17))], IRON_D, "shin" + sd(s), n=8, step=0, thick=.012, kind="hard")
     belt(BROWN_D, .985, IRON, grow=.018)
     for a in (-20, 0, 20):
         p, yaw = on_torso(a, .90, .040)
         box((.062, .014, .19), p, IRON_D if a else RUSTY, "hips", bevel=.006, rot=(0, 0, yaw), kind="hard")
-    grime(.65, "6B4630", 9, 4.0, 4.5)
+    grime(.42, "5A4030", 9, 4.0, 4.5)
     grime(.45, "1D1B19", 9, 11.0, 4)
     bulk_up(1.38, 1.44, 1.24, 1.18)
     return dict(hold={"arm.L": (-10, -10, 0), "forearm.L": (-34, 0, 0), "arm.R": (-10, 10, 0), "forearm.R": (-34, 0, 0)}, swing=16,
@@ -677,17 +690,72 @@ CAST = [("grunt", grunt), ("runner", runner), ("brute", brute), ("bomber", bombe
 GAME_SCALE = {"runner": .8, "brute": 1.6, "bomber": .85, "knight": 1.15, "vampire": 1.05, "boss": 3.2, "colossus": 3.0, "lich": 2.6}
 
 
-DETAIL = .42
+# Triangles wanted for each, in thousands. The bosses fill the screen; the small drone comes in swarms.
+SIZES = {"grunt": 75, "runner": 75, "brute": 85, "bomber": 80, "spitter": 80, "knight": 85, "vampire": 80, "wraith": 30, "boss": 85, "colossus": 85, "lich": 60}
+MID, FAR = 9000, 2600      # the copy seen from further off, and the one that casts the shadow
 
-def slim(meshes, ratio):
-    """Crowds need lighter meshes than the player does."""
-    for m in meshes:
-        d = m.modifiers.new("Slim", 'DECIMATE')
-        d.ratio = ratio
-        bpy.context.view_layer.objects.active = m
-        bpy.ops.object.modifier_move_to_index(modifier="Slim", index=0)
-        bpy.ops.object.modifier_apply(modifier="Slim")
-        m.data.set_sharp_from_angle(angle=math.radians(42))
+
+def count(meshes): return sum(len(p.vertices) - 2 for m in meshes for p in m.data.polygons)
+
+
+def start(name, fn):
+    for ob, _, _ in bc.parts:
+        bpy.data.objects.remove(ob)
+    bc.parts.clear()
+    flesh.SKINS.clear()
+    random.seed(sum(map(ord, name)))
+    for k, v in BASE.items():
+        setattr(bc, k, v)
+    flesh.BODY.update(flesh.PLAIN)
+    return fn()
+
+
+def tuned(name, fn):
+    """Build it at whatever fineness gives the triangles wanted."""
+    flesh.STEP = .011
+    for _ in range(3):
+        st = start(name, fn)
+        n = count([ob for ob, _, _ in bc.parts])
+        if abs(n / (SIZES[name] * 1000) - 1) < .06:
+            break
+        flesh.STEP = max(.004, min(.028, flesh.STEP * (n / (SIZES[name] * 1000)) ** .62))
+    return st
+
+
+def soften(me):
+    """Skin has no hard edges, and cloth only where it's cut."""
+    me.set_sharp_from_angle(angle=math.radians(60))
+    skin = {i for i, m in enumerate(me.materials) if m.name == "t_skin"}
+    smooth_ = {k for p in me.polygons if p.material_index in skin for k in p.edge_keys}
+    for e in me.edges:
+        if e.use_edge_sharp and e.key in smooth_:
+            e.use_edge_sharp = False
+
+
+def thinner(body, name, wanted):
+    """A copy with about `wanted` triangles on the same bones."""
+    m = body.copy()
+    m.data = body.data.copy()
+    m.name = m.data.name = name
+    bpy.context.collection.objects.link(m)
+    if name == "far":
+        bm = bmesh.new()
+        bm.from_mesh(m.data)
+        trim = bm.verts.layers.float["trim"]
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if v[trim] > .5], context='VERTS')
+        bm.to_mesh(m.data)
+        bm.free()
+    d = m.modifiers.new("Slim", 'DECIMATE')
+    d.ratio = wanted / count([m])
+    bpy.context.view_layer.objects.active = m
+    bpy.ops.object.modifier_move_to_index(modifier="Slim", index=0)
+    bpy.ops.object.modifier_apply(modifier="Slim")
+    soften(m.data)
+    if name == "far":          # just inside the body, or its shadow would fall on the body itself
+        n = [v.normal.copy() for v in m.data.vertices]
+        for v, q in zip(m.data.vertices, n):
+            v.co -= q * .012
+    return m
 
 
 def main():
@@ -709,14 +777,13 @@ def main():
     for name, fn in CAST:
         if only and name not in only:
             continue
-        bc.parts.clear()
-        random.seed(hash(name) % 1000 if False else sum(map(ord, name)))
-        for k, v in BASE.items():
-            setattr(bc, k, v)
-        st = fn()
+        st = tuned(name, fn)
         ob, meshes = rig(name, st.get("bones"))
+        bc.parts.clear()
+        body = meshes[0]
         if "bones" not in st:
-            slim(meshes, DETAIL)
+            soften(body.data)
+        meshes = [body, thinner(body, "mid", MID), thinner(body, "far", FAR)]
         acts = make_clips(ob, drone_clips(st) if "bones" in st else body_clips(st))
         ad = ob.animation_data
         ad.action = None
@@ -737,8 +804,13 @@ def main():
                                   export_animations=True, export_animation_mode='NLA_TRACKS', export_yup=True, export_vertex_color='ACTIVE')
         surfaces.finish(os.path.join(bc.OUT, name + ".glb"), "enemies")
         zs = [v.co.z for m in meshes for v in m.data.vertices]
-        print("BUILT %-9s tris=%d z=%.2f..%.2f" % (name, sum(len(q.vertices) - 2 for m in meshes for q in m.data.polygons), min(zs), max(zs)))
+        print("BUILT %-9s tris=%s step=%.1f mm z=%.2f..%.2f" % (name, " ".join(str(count([m])) for m in meshes), flesh.STEP * 1000, min(zs), max(zs)))
+        for m in meshes[1:]:
+            m.hide_render = True
+            m.name = name + "_" + m.name      # frees the plain name, which the game goes by, for the next one
         built.append(ob)
+    if os.environ.get("QUICK"):      # just the models
+        return
     n = len(built)
     for i, ob in enumerate(built):
         ob.location.x = (i - (n - 1) / 2) * 1.25

@@ -208,6 +208,7 @@ func _ready() -> void:
 		model = Models.spawn_sized(path, height)
 	model.rotation.y = PI  # the models face +Z; Godot's forward is -Z
 	model_scale = model.scale
+	Models.set_body_height(model, height)
 	add_child(model)
 	styles = Motion.equip(model, type)
 	if styles > 0:

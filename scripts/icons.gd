@@ -29,8 +29,9 @@ func warm(pieces: Array) -> void:
 		jobs.append(get_icon.bind(id))
 	for s in ["dry", "hit", "headshot", "explosion", "mag_in", "mag_out", "bolt", "pin", "shot_ak", "shot_carbine", "shot_pistol"]:
 		jobs.append(Fx.ready_sound.bind(s))
-	for path in ["res://assets/enemies/grunt.glb", "res://assets/enemies/runner.glb", "res://assets/enemies/brute.glb",
-			"res://assets/island/sack.glb", "res://assets/structures/legs.glb", "res://assets/structures/door.glb"]:
+	for type in ["grunt", "runner", "brute", "bomber", "spitter", "knight", "vampire", "wraith", "lich", "boss", "colossus"]:
+		jobs.append(Models.ready_model.bind("res://assets/enemies/%s.glb" % type))
+	for path in ["res://assets/island/sack.glb", "res://assets/structures/legs.glb", "res://assets/structures/door.glb"]:
 		jobs.append(Models.ready_model.bind(path))
 	for type in Motion.STYLES:  # working out their movements takes a moment
 		jobs.append(Motion.prepare.bind(type))

@@ -7,6 +7,12 @@ var _scenes := {}
 var _heights := {}
 
 
+func _ready() -> void:
+	Settings.graphics_changed.connect(func():
+		for part in get_tree().get_nodes_in_group("body_part"):
+			_set_body_range(part))
+
+
 func ready_model(path: String) -> void:
 	if not _scenes.has(path):
 		_scenes[path] = load(path)
@@ -18,6 +24,8 @@ func spawn(path: String) -> Node3D:
 	if path.contains("/characters/") or path.contains("/enemies/") or path.contains("/items/") or path.contains("/structures/") or path.contains("/island/") or path.contains("/landmarks/"):
 		_use_vertex_colors(node)
 	_use_surfaces(node, HELD if path.contains("/guns/") or path.contains("/items/") else 1.0)
+	if path.contains("/enemies/"):
+		_lighten_body(node)
 	var ap := anim_player(node)
 	if ap:
 		for n in LOOPING:
@@ -137,6 +145,39 @@ func set_tree_range(part: GeometryInstance3D) -> void:
 			part.visibility_range_end = simple
 		"far":
 			part.visibility_range_begin = simple
+
+
+const BODY_DETAIL := 0.22  # of the distance where trees turn simple, for each metre of height
+
+## Enemies come drawn three times over on the same bones: in full detail for up close, "mid" for further
+## off, and "far", which is only ever seen as the shadow.
+func _lighten_body(node: Node3D) -> void:
+	var mid: MeshInstance3D = node.find_child("mid", true, false)
+	if mid == null:
+		return
+	for part: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
+		if part.name == "far":
+			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			continue
+		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		part.add_to_group("body_part")
+	set_body_height(node, 1.8)
+
+
+## How tall it stands decides from how far off its finer points still show.
+func set_body_height(node: Node3D, height: float) -> void:
+	for part: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
+		if part.is_in_group("body_part"):
+			part.set_meta("height", height)
+			_set_body_range(part)
+
+
+func _set_body_range(part: MeshInstance3D) -> void:
+	var near: float = Settings.look()["leaves"] * BODY_DETAIL * float(part.get_meta("height"))
+	if part.name == "mid":
+		part.visibility_range_begin = near
+	else:
+		part.visibility_range_end = near
 
 
 ## Let a plain stand-in, from shapes/ beside the model, cast the shadow. Shadows are drawn several times
