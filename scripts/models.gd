@@ -56,115 +56,53 @@ func _use_vertex_colors(node: Node) -> void:
 					m.emission_energy_multiplier = 0.18
 
 
-var _sparse := {}  # full mesh -> its lighter stand-in
-const LEAVES_KEPT := 3     # one leaf in this many
-const LEAF_GROWTH := 1.55  # and how much bigger those get, to fill the gaps
+const FULL_DETAIL := 0.35  # of the distance where trees turn simple: closer than this you see every leaf
 
-## Trees are thousands of loose leaves. Up close they show them all; further off, and in every
-## shadow, a third as many bigger ones look the same for much less work.
+## Trees come drawn three times over: "body" with every leaf, "mid" with about a tenth of that, and
+## "far" with next to nothing. You see one at a time, by distance; "far" always casts the shadow.
 func lighten_tree(tree: Node3D) -> void:
-	for mi: MeshInstance3D in tree.find_children("*", "MeshInstance3D", true, false):
-		if not _sparse.has(mi.mesh):
-			_sparse[mi.mesh] = _thin_leaves(mi.mesh)
-		var light: Mesh = _sparse[mi.mesh]
-		if light == null:
-			continue
-		var far := MeshInstance3D.new()
-		far.mesh = light
-		far.transform = mi.transform
-		far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		far.add_to_group("tree_far")
-		var shade := MeshInstance3D.new()
-		shade.mesh = light
-		shade.transform = mi.transform
-		shade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.add_to_group("tree_near")
-		mi.get_parent().add_child(far)
-		mi.get_parent().add_child(shade)
-		set_tree_range(mi, far)
+	var far: MeshInstance3D = tree.find_child("far", true, false)
+	if far == null:
+		return
+	var shade: MeshInstance3D = far.duplicate()
+	shade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	for part: MeshInstance3D in [tree.find_child("body", true, false), tree.find_child("mid", true, false), far]:
+		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		part.add_to_group("tree_part")
+		set_tree_range(part)
+	far.get_parent().add_child(shade)
 
 
-func set_tree_range(near: GeometryInstance3D, far: GeometryInstance3D) -> void:
-	var reach: float = Settings.look()["leaves"]
-	if near:
-		near.visibility_range_end = reach
-	if far:
-		far.visibility_range_begin = reach
+## From how near to how far one of those three shows, as the player's settings ask for.
+func set_tree_range(part: GeometryInstance3D) -> void:
+	var simple: float = Settings.look()["leaves"]
+	match String(part.name):
+		"body":
+			part.visibility_range_end = simple * FULL_DETAIL
+		"mid":
+			part.visibility_range_begin = simple * FULL_DETAIL
+			part.visibility_range_end = simple
+		"far":
+			part.visibility_range_begin = simple
 
 
 var _outlines := {}
 
-## A tree for the horizon, as [mesh, where it sits on a tree 1 m tall]. Few and huge leaves, or plain
-## cones for a pine.
+## A tree for the horizon, as [mesh, where it sits on a tree 1 m tall]: the simple copy, if it has one.
 func outline(path: String) -> Array:
 	if not _outlines.has(path):
-		var parts := []
 		var tree := spawn_sized(path, 1.0)
-		for mi: MeshInstance3D in tree.find_children("*", "MeshInstance3D", true, false):
-			var at := mi.transform
-			var up := mi.get_parent()
-			while up is Node3D:
-				at = up.transform * at
-				up = up.get_parent()
-			var thin := _cones(mi.mesh) if path.contains("pine") else _thin_leaves(mi.mesh, 22, 3.7)
-			parts.append([thin if thin else mi.mesh, at])
+		var mi: MeshInstance3D = tree.find_child("far", true, false)
+		if mi == null:
+			mi = tree.find_children("*", "MeshInstance3D", true, false)[0]
+		var at := mi.transform
+		var up := mi.get_parent()
+		while up is Node3D:
+			at = up.transform * at
+			up = up.get_parent()
+		_outlines[path] = [mi.mesh, at]
 		tree.free()
-		_outlines[path] = parts
 	return _outlines[path]
-
-
-## A copy with its needles as three stacked cones.
-func _cones(mesh: Mesh) -> ArrayMesh:
-	var out := ArrayMesh.new()
-	for s in mesh.get_surface_count():
-		var arrays := mesh.surface_get_arrays(s)
-		if mesh.surface_get_material(s) == leaf_mat():
-			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-			var box := AABB(verts[0], Vector3.ZERO)
-			for v in verts:
-				box = box.expand(v)
-			var tint := Color(0.2, 0.27, 0.15)
-			if arrays[Mesh.ARRAY_COLOR] != null:
-				tint = Color(0, 0, 0, 0)
-				for c: Color in arrays[Mesh.ARRAY_COLOR]:
-					tint += c / arrays[Mesh.ARRAY_COLOR].size()
-			var mid := box.get_center()
-			var v := PackedVector3Array()
-			var nn := PackedVector3Array()
-			var cc := PackedColorArray()
-			for k in 3:
-				var low := box.position.y + box.size.y * k * 0.28
-				var top := Vector3(mid.x, minf(low + box.size.y * 0.5, box.end.y), mid.z)
-				var wide := maxf(box.size.x, box.size.z) * 0.45 * (1.0 - k * 0.28)
-				for i in 7:
-					var a := Vector3(cos(i * TAU / 7.0), 0, sin(i * TAU / 7.0))
-					var b := Vector3(cos((i + 1) * TAU / 7.0), 0, sin((i + 1) * TAU / 7.0))
-					v.append_array([Vector3(mid.x, low, mid.z) + a * wide, Vector3(mid.x, low, mid.z) + b * wide, top])
-					nn.append_array([(a + Vector3.UP * 0.4).normalized(), (b + Vector3.UP * 0.4).normalized(), (a + b + Vector3.UP).normalized()])
-					cc.append_array([tint, tint, tint])
-			arrays = []
-			arrays.resize(Mesh.ARRAY_MAX)
-			arrays[Mesh.ARRAY_VERTEX] = v
-			arrays[Mesh.ARRAY_NORMAL] = nn
-			arrays[Mesh.ARRAY_COLOR] = cc
-		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		out.surface_set_material(s, mesh.surface_get_material(s))
-	return out
-
-
-## A copy with fewer, larger leaves, or null if it has none to spare.
-func _thin_leaves(mesh: Mesh, kept := LEAVES_KEPT, growth := LEAF_GROWTH) -> ArrayMesh:
-	var out := ArrayMesh.new()
-	var thinned := false
-	for s in mesh.get_surface_count():
-		var arrays := mesh.surface_get_arrays(s)
-		if mesh.surface_get_material(s) == leaf_mat() and arrays[Mesh.ARRAY_INDEX] != null:
-			arrays = _fewer_leaves(arrays, kept, growth)
-			thinned = true
-		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		out.surface_set_material(s, mesh.surface_get_material(s))
-	return out if thinned else null
 
 
 ## The separate parts a surface is made of, each as a list of where its triangles start in the index.
@@ -216,54 +154,6 @@ func take_apart(mesh: Mesh, sort: Callable) -> Dictionary:
 			var m: ArrayMesh = out.get_or_add(key, ArrayMesh.new())
 			m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, part)
 			m.surface_set_material(m.get_surface_count() - 1, mesh.surface_get_material(s))
-	return out
-
-
-func _fewer_leaves(arrays: Array, kept: int, growth: float) -> Array:
-	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-	var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-	var leaves := _loose_parts(verts, index)
-	var keep := PackedInt32Array()
-	var n := 0
-	for r in leaves:
-		n += 1
-		if leaves.size() > 30 and n % kept != 0:
-			continue
-		for t: int in leaves[r]:
-			keep.append_array([index[t], index[t + 1], index[t + 2]])
-		if leaves.size() > 30:
-			var mine := {}
-			var mid := Vector3.ZERO
-			for t: int in leaves[r]:
-				for k in 3:
-					mine[index[t + k]] = true
-			for i: int in mine:
-				mid += verts[i] / mine.size()
-			for i: int in mine:
-				verts[i] = mid + (verts[i] - mid) * growth
-	# Only the corners still in use.
-	var moved := {}
-	var order := PackedInt32Array()
-	for i in keep.size():
-		if not moved.has(keep[i]):
-			moved[keep[i]] = order.size()
-			order.append(keep[i])
-		keep[i] = moved[keep[i]]
-	var out := []
-	out.resize(Mesh.ARRAY_MAX)
-	out[Mesh.ARRAY_INDEX] = keep
-	var v := PackedVector3Array()
-	var nn := PackedVector3Array()
-	var c := PackedColorArray()
-	for i in order:
-		v.append(verts[i])
-		nn.append(arrays[Mesh.ARRAY_NORMAL][i])
-		if arrays[Mesh.ARRAY_COLOR] != null:
-			c.append(arrays[Mesh.ARRAY_COLOR][i])
-	out[Mesh.ARRAY_VERTEX] = v
-	out[Mesh.ARRAY_NORMAL] = nn
-	if not c.is_empty():
-		out[Mesh.ARRAY_COLOR] = c
 	return out
 
 

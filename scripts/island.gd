@@ -143,10 +143,8 @@ func apply_graphics() -> void:
 		var mat: ShaderMaterial = mmi.multimesh.mesh.surface_get_material(0)
 		mat.set_shader_parameter("fade_start", reach * 0.57)
 		mat.set_shader_parameter("fade_end", reach * 0.97)
-	for t in get_tree().get_nodes_in_group("tree_near"):
-		Models.set_tree_range(t, null)
-	for t in get_tree().get_nodes_in_group("tree_far"):
-		Models.set_tree_range(null, t)
+	for part in get_tree().get_nodes_in_group("tree_part"):
+		Models.set_tree_range(part)
 
 
 # --- Shape -----------------------------------------------------------------
@@ -684,7 +682,7 @@ func build_far() -> void:
 	arrays[Mesh.ARRAY_INDEX] = index
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	for it in ResourceNode.TREES:  # one a slice: thinning the leaves takes a moment the first time
+	for it in ResourceNode.TREES:  # one a slice: loading them takes a moment the first time
 		Models.outline(it[0])
 		await world.rest()
 	far_look = Node3D.new()
@@ -716,17 +714,17 @@ func _far_trees() -> void:
 		far_look.remove_child(c)
 		c.free()
 	for path in by_model:
-		for part in Models.outline(path):  # [mesh, where it sits on a tree 1 m tall]
-			var mm := MultiMesh.new()
-			mm.transform_format = MultiMesh.TRANSFORM_3D
-			mm.mesh = part[0]
-			mm.instance_count = by_model[path].size()
-			for i in mm.instance_count:
-				mm.set_instance_transform(i, by_model[path][i] * part[1])
-			var mmi := MultiMeshInstance3D.new()
-			mmi.multimesh = mm
-			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			far_look.add_child(mmi)
+		var simple: Array = Models.outline(path)  # [mesh, where it sits on a tree 1 m tall]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = simple[0]
+		mm.instance_count = by_model[path].size()
+		for i in mm.instance_count:
+			mm.set_instance_transform(i, by_model[path][i] * simple[1])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		far_look.add_child(mmi)
 
 
 ## Stumps, fallen branches, dry shrubs and loose stones, and driftwood along the shore: how many of
