@@ -2,7 +2,11 @@
 
 Run:  blender --background --factory-startup --python build_props.py -- <glb output folder>
 Writes props.blend and preview_props.png next to this file, and one .glb per model. The props these took
-over from are kept in props.blend, in the hidden collection "_Backup" (taken from island.blend).
+over from are kept in props.blend, in the hidden collection "_Backup" (taken from island.blend); the lighter
+ones after those are in archive-props. Each comes to 50-100 thousand triangles, by way of fine.py.
+
+What you bump into in a camp are still the light ones, in assets/island/shapes: if a tent, the tower, the
+sandbags or the campfire changes shape, that wants changing too.
 
 Positions are written the way the game sees them, (x, up, towards you). Anything that opens has a second
 object called "lid", built around its hinge: the game turns it back about x. One called "soft" is seen but
@@ -13,9 +17,12 @@ import bpy, bmesh, math, os, sys, random
 from mathutils import Vector, Matrix, noise
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import numpy as np
 import build_landmarks as L
-from build_landmarks import g, box, plate, rod, pipe, sag, lathe, corrugated, rusty
-from build_island import Shape, col, mix, rnd, worn, OUT, HERE, MOSS
+import fine
+from fine import Fine, box, plate, rod, pipe, lathe, bag, stone, canvas, corrugated, tuned
+from build_landmarks import g, sag, rusty
+from build_island import col, mix, rnd, worn, OUT, HERE, MOSS
 import surfaces
 
 STEEL, DARK, RUST, PALE = L.STEEL, L.DARK, L.RUST, L.PALE
@@ -31,37 +38,6 @@ def plain(c):
     return lambda p, n: c
 
 
-def stone(s, at, size, c0=STONE, c1=STONE_D, points=13, moss=0.0):
-    """A small faceted rock: the hull of a few points on an egg."""
-    bm = bmesh.new()
-    for i in range(points):
-        z = 1 - 2 * (i + .5) / points
-        a = i * 2.4 + rnd(-.4, .4)
-        q = math.sqrt(1 - z * z)
-        bm.verts.new((math.cos(a) * q * size[0] * rnd(.85, 1.1), math.sin(a) * q * size[2] * rnd(.85, 1.1), z * size[1] * rnd(.85, 1.1)))
-    out = bmesh.ops.convex_hull(bm, input=bm.verts[:])
-    bmesh.ops.delete(bm, geom=[v for v in out["geom_interior"] if isinstance(v, bmesh.types.BMVert)], context='VERTS')
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
-    a, b, m = col(c0), col(c1), col(MOSS)
-    tone = rnd(.85, 1.1)
-    s.bmesh(bm, lambda p, n: mix(mix(b, a, .5 + .5 * n.z), m, moss * max(0, n.z)) * tone, "solid", Matrix.Translation(g(at)) @ Matrix.Rotation(rnd(0, 6), 4, 'Z'), 5)
-
-
-def bag(s, at, size, turn=0.0, c=SAND, tilt=0.0):
-    """A filled sandbag: a flattened pillow with its tied end."""
-    bm = bmesh.new()
-    bmesh.ops.create_uvsphere(bm, u_segments=8, v_segments=6, radius=1)
-    for v in bm.verts:
-        x, y, z = v.co.z, v.co.y, v.co.x
-        v.co = Vector((math.copysign(abs(x) ** .6, x) * size[0], math.copysign(abs(y) ** .7, y) * size[2], math.copysign(abs(z) ** .75, z) * size[1]))
-        v.co *= 1 + .04 * noise.noise(v.co * 5 + Vector(at) * 3)
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
-    m = Matrix.Translation(g(at)) @ Matrix.Rotation(turn, 4, 'Z') @ Matrix.Rotation(tilt, 4, 'Y')
-    cloth, mid = worn(c, .15, .2), g(at).z
-    # Darker underneath, where one lies on the next.
-    s.bmesh(bm, lambda p, n: cloth(p, n) * (.74 + .32 * max(0, min(1, (p.z - mid) / size[1] * .5 + .5))), "solid", m, 180)
-
-
 def lid_at(s, y, z):
     o = s.build("lid")
     o.location = g((0, y, z))
@@ -73,7 +49,7 @@ def lid_at(s, y, z):
 def crate():
     """Army crate: olive planks, battens and rope handles."""
     random.seed(61)
-    s = Shape()
+    s = Fine("wood")
     for z in (-.325, .325):
         for i in range(3):
             box(s, (.98, .180, .03), (0, .118 + i * .185, z), OLIVE if i != 1 else OLIVE_L, bevel=.008)
@@ -98,7 +74,7 @@ def crate():
     for i in range(5):
         box(s, (.028 if i % 2 else .045, .045, .004), (-.27 + i * .065, .30, .342), PALE, bevel=0)
     body = s.build("body")
-    s = Shape()
+    s = Fine("wood")
     for i in range(4):
         box(s, (1.02, .035, .164), (0, .018, .085 + i * .170), OLIVE if i % 3 else OLIVE_L, bevel=.008)
     for x in (-.36, .36):
@@ -111,7 +87,7 @@ def crate():
 def crate_b():
     """A farm crate knocked together from bare pine, one board split."""
     random.seed(62)
-    s = Shape()
+    s = Fine("wood")
     for z in (-.32, .32):
         for i in range(4):
             y = .10 + i * .138
@@ -131,7 +107,7 @@ def crate_b():
     for z in (-.25, .25):
         box(s, (.98, .05, .09), (0, .015, z), PINEWOOD_D, bevel=0)
     body = s.build("body")
-    s = Shape()
+    s = Fine("wood")
     z = .055
     for i in range(5):
         box(s, (1.0, .028, .125), (0, .016 + (i % 2) * .003, z + i * .137), PINEWOOD if i % 3 else PINEWOOD_D, (0, rnd(-.01, .01), 0), .006)
@@ -145,7 +121,7 @@ def crate_b():
 def ammo_box():
     """A steel ammunition chest."""
     random.seed(63)
-    s = Shape()
+    s = Fine()
     skin = rusty(OLIVE, .38, 2.8)
     for z in (-.29, .29):
         box(s, (.98, .46, .03), (0, .29, z), OLIVE, bevel=.012, paint=skin)
@@ -166,7 +142,7 @@ def ammo_box():
     for i in range(4):
         box(s, (.03, .06, .004), (-.23 + i * .05, .25, .307), PALE, bevel=0)
     body = s.build("body")
-    s = Shape()
+    s = Fine()
     box(s, (1.02, .085, .66), (0, .035, .325), OLIVE_L, bevel=.022, paint=rusty(OLIVE_L, .40, 2.8))
     for x in (-.30, .30):
         box(s, (.06, .02, .60), (x, .085, .325), OLIVE, bevel=0, paint=skin)
@@ -177,8 +153,8 @@ def ammo_box():
 
 def drum(seed, c, band, rust, dent):
     random.seed(seed)
-    s = Shape()
-    r, h, n = .30, .90, 14
+    s = Fine()
+    r, h = .30, .90
     prof = [(0, .012), (r * .95, .012), (r, 0), (r, .15), (r, .29), (r * 1.045, .305), (r, .32), (r, .46), (r, .59), (r * 1.045, .605), (r, .62), (r, .76), (r, .885), (r * 1.03, h), (r * .95, h), (r * .95, h - .03), (0, h - .03)]
     if band != c:  # so the painted band has a sharp edge
         prof[6:9] = [(r, .345), (r, .355), (r, .46), (r, .555), (r, .565), (r, .59)]
@@ -189,32 +165,32 @@ def drum(seed, c, band, rust, dent):
         k = noise.noise(p * 2.4 + off) + .5 * noise.noise(p * 7 + off)
         under = stripe if .35 < p.z < .56 else base
         return mix(under, old, (k + rust) * 2.2 + .5 * max(0, 1 - p.z / .2)) * (.86 + .2 * k) * (.8 if p.z > h - .035 and nn.z > .5 else 1)
-    bm = bmesh.new()
-    rings = [[bm.verts.new((math.cos(math.tau * k / n) * q, math.sin(math.tau * k / n) * q, z)) for k in range(n)] if q else [bm.verts.new((0, 0, z))] for q, z in prof]
-    for a, b in zip(rings, rings[1:]):
-        for k in range(n):
-            j = (k + 1) % n
-            bm.faces.new([a[0], b[j], b[k]] if len(a) == 1 else [a[k], a[j], b[0]] if len(b) == 1 else [a[k], a[j], b[j], b[k]])
-    for v in bm.verts:  # a knock in the side
-        d = (v.co - Vector(dent)).length
-        if d < .24 and v.co.xy.length > .1:
-            v.co.xy *= 1 - .22 * (1 - d / .24)
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
-    s.bmesh(bm, paint, "solid", Matrix(), 40)
+
+    def knock(p):   # a dent in the side
+        far = np.linalg.norm(p - np.array(dent), axis=1)
+        side = np.hypot(p[:, 0], p[:, 1])
+        p[:, :2] *= (1 - .22 * np.clip(1 - far / .24, 0, 1) ** 1.4 * (side > .1))[:, None]
+        return p
+    lathe(s, prof, (0, 0, 0), UP, paint, 14, warp=knock)
     rod(s, (.17, h - .03, .05), (.17, h - .002, .05), .038, STEEL, n=8)
     rod(s, (-.18, h - .03, -.06), (-.18, h - .008, -.06), .022, STEEL, n=6)
     # A warning diamond, bent round the side.
     for k, (size, colour) in enumerate(((.125, DARK), (.105, YELLOW), (.03, DARK))):
-        z = r * 1.004 + .004 * (k + 1)
-        s.flat([g(p) for p in ((0, .455 - size, z), (size, .455, z - size * size * 1.7), (0, .455 + size, z))], col(colour), "solid", g((.3, 0, 1)))
-        s.flat([g(p) for p in ((0, .455 + size, z), (-size, .455, z - size * size * 1.7), (0, .455 - size, z))], col(colour), "solid", g((-.3, 0, 1)))
+        a, b = (q.ravel() for q in np.meshgrid(np.linspace(-1, 1, 25), np.linspace(-1, 1, 25), indexing="ij"))
+        x, y = (a + b) / 2 * size, (a - b) / 2 * size
+        out = r + .0015 * (k + 1)
+        p = np.stack([x, -np.sqrt(out * out - x * x), .455 + y], 1)
+        i, j = (q.ravel() for q in np.meshgrid(np.arange(24), np.arange(24), indexing="ij"))
+        q = i * 25 + j
+        t = np.concatenate([np.stack([q, q + 26, q + 25], 1), np.stack([q, q + 1, q + 26], 1)])
+        s.mesh(p, t, rusty(colour, .22, 6))
     return [s.build("body")]
 
 
 def case():
     """Red supply case with a white cross; the lid turns on its back edge."""
     random.seed(65)
-    s = Shape()
+    s = Fine()
     for z in (-.285, .285):
         box(s, (.96, .40, .03), (0, .23, z), RED, bevel=.012, paint=rusty(RED, .14))
     for x in (-.465, .465):
@@ -232,7 +208,7 @@ def case():
     for z in (-.303, .303):
         box(s, (.98, .03, .02), (0, .425, z), DARK, bevel=0)
     body = s.build("body")
-    s = Shape()
+    s = Fine()
     box(s, (.98, .15, .62), (0, .085, .31), RED, bevel=.03, paint=rusty(RED, .14))
     box(s, (.99, .025, .63), (0, .012, .31), DARK, bevel=0)
     for x in (-.30, .30):
@@ -249,15 +225,15 @@ def case():
 def sack():
     """A dropped rucksack on its back, with a rolled blanket."""
     random.seed(66)
-    s = Shape()
+    s = Fine()
     bag(s, (0, .15, .02), (.30, .16, .20), 0, OLIVE)
     bag(s, (.02, .12, .20), (.17, .10, .08), 0, OLIVE_L)
-    box(s, (.44, .035, .30), (0, .295, .01), OLIVE_D, (.06, 0, .03), .015)
+    box(s, (.44, .035, .30), (0, .295, .01), OLIVE_D, (.06, 0, .03), .015, kind="cloth")
     for x in (-.13, .13):
         box(s, (.04, .29, .012), (x, .17, .215), SAND_D, (-.22, 0, 0), 0)
         box(s, (.05, .04, .016), (x, .19, .232), STEEL, (-.22, 0, 0), 0)
         pipe(s, [(x, .29, -.13), (x * 1.3, .22, -.24), (x * 1.3, .07, -.24), (x, .05, -.16)], .02, SAND_D, 4)
-    lathe(s, [(0, -.30), (.055, -.30), (.07, -.28), (.07, .28), (.055, .30), (0, .30)], (0, .345, -.10), (1, 0, 0), worn(CANVAS_B, .2, 0), 8, 50)
+    lathe(s, [(0, -.30), (.055, -.30), (.07, -.28), (.07, .28), (.055, .30), (0, .30)], (0, .345, -.10), (1, 0, 0), worn(CANVAS_B, .2, 0), 8, 50, "cloth")
     for x in (-.17, .17):
         lathe(s, [(.074, -.015), (.074, .015)], (x, .345, -.10), (1, 0, 0), worn(TIMBER_D), 8, 50)
     return [s.build("body")]
@@ -265,46 +241,17 @@ def sack():
 
 # --- The camp --------------------------------------------------------------
 
-def canvas(s, corner, nx, ny, c, normal, dip=.10, holes=(), patches=(), seed=0):
-    """A sheet through corner(u, v), sagging in the middle. Seen from both sides."""
-    c, off = col(c), Vector((seed * 3.1, 7, 1))
-    normal = Vector(normal).normalized()
-    grid = []
-    for i in range(nx + 1):
-        row = []
-        for j in range(ny + 1):
-            u, v = i / nx, j / ny
-            p = Vector(corner(u, v)) - normal * (dip * math.sin(math.pi * u) * math.sin(math.pi * v) + .03 * noise.noise(Vector((u * 4, v * 6, seed)) + off))
-            k = noise.noise(p * 1.5 + off)
-            tone = c * (.88 + .34 * k) * (.66 + .34 * min(1, max(0, p.y) / .5))
-            row.append(s.vert(g(p), g(normal), mix(tone, col(MOSS), .25 * max(0, k))))
-        grid.append(row)
-    for i in range(nx):
-        for j in range(ny):
-            if (i, j) in holes:
-                continue
-            f = [grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1]]
-            if (s.v[f[1]] - s.v[f[0]]).cross(s.v[f[2]] - s.v[f[0]]).dot(g(normal)) < 0:
-                f = f[::-1]
-            s.face(f, "leaf_still")
-    for i, j, colour in patches:  # sewn on, just proud of the cloth
-        q = [s.v[k] + g(normal) * .012 for k in (grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1])]
-        mid = sum(q, Vector()) / 4
-        s.flat([mid.lerp(p, .8) for p in q], col(colour), "leaf_still", g(normal))
-    return grid
-
-
 def bedroll(s, at, turn, c=CANVAS_B):
     m = lambda x, y, z: (at[0] + x * math.cos(turn) + z * math.sin(turn), at[1] + y, at[2] - x * math.sin(turn) + z * math.cos(turn))
     box(s, (.62, .06, 1.65), m(0, .035, 0), c, (0, turn, 0), .02)
-    box(s, (.64, .07, .95), m(.01, .06, .33), OLIVE_L, (0, turn + .04, 0), .025)
+    box(s, (.64, .07, .95), m(.01, .06, .33), OLIVE_L, (0, turn + .04, 0), .025, kind="cloth")
     bag(s, m(0, .12, -.66), (.22, .07, .13), turn, SAND)
 
 
 def tent():
     """An army pup tent, its front tied open."""
     random.seed(71)
-    s, soft = Shape(), Shape()   # nothing in `soft` gets in your way
+    s, soft = Fine(), Fine()   # nothing in `soft` gets in your way
     w, l, h = 1.35, 1.7, 1.75
     for sx in (-1, 1):
         canvas(s, lambda u, v: (sx * w * u * 1.18, h * (1 - u * 1.18), l - 2 * l * v), 6, 6, CANVAS, (h * sx, w, 0),
@@ -335,7 +282,7 @@ def tent():
 def tent_b():
     """A tarp slung from a pole between two forked sticks."""
     random.seed(72)
-    s, soft = Shape(), Shape()
+    s, soft = Fine(), Fine()
     w, front, back, h = 1.55, .95, -1.35, 1.85
     canvas(s, lambda u, v: ((u * 2 - 1) * w, h + (.12 - h) * v - .07 * math.sin(math.pi * u) * (1 - v), front + (back - front) * v), 7, 6, CANVAS_B, (0, 2.3, -1.73), .16,
         holes=[(5, 4)], patches=[(1, 2, OLIVE_L), (4, 1, SAND_D)], seed=9)
@@ -358,7 +305,7 @@ def tent_b():
 def sandbags():
     """A low curved wall of them, slumping at one end."""
     random.seed(73)
-    s = Shape()
+    s = Fine()
     for row in range(4):
         n = 6 - row % 2
         for i in range(n):
@@ -374,7 +321,7 @@ def sandbags():
 def campfire():
     """A ring of stones round cold ash, with a sooty pot left on the edge."""
     random.seed(74)
-    s = Shape()
+    s = Fine("wood")
     for i in range(9):
         a = math.tau * i / 9
         r = rnd(.13, .18)
@@ -393,7 +340,7 @@ def campfire():
 
 def watchtower():
     random.seed(75)
-    s = Shape()
+    s = Fine("wood")
     top, half, splay = 6.2, 1.35, .55
     at = lambda x, z, y: Vector((x * (half + splay * (1 - y / top)), y, z * (half + splay * (1 - y / top))))
     legs = [(-1, -1), (-1, 1), (1, 1), (1, -1)]
@@ -447,36 +394,55 @@ def watchtower():
 def totem():
     """Old standing stone, cut with bands and marks."""
     random.seed(76)
-    s = Shape()
+    s = Fine()
     n = 7
     prof = [(-.25, .66), (.12, .62), (.62, .56), (.68, .49), (.80, .49), (.86, .54), (1.62, .47), (1.68, .41), (1.80, .41), (1.86, .46), (2.55, .40), (2.60, .46), (2.78, .47), (3.0, .33)]
     a, b, m = col(STONE), col(STONE_D), col(MOSS)
     lean = lambda y: Vector((.03 * math.sin(y * 1.3), 0, .05 * y * .4))
-    rings = [[Vector((math.cos(math.tau * k / n) * r * (1.12 + .05 * noise.noise(Vector((k * 3.1, y, 0)))), y, math.sin(math.tau * k / n) * r * .82 * (1 + .08 * noise.noise(Vector((k * 2.3, y * .8, 5)))))) + lean(y) for k in range(n)] for y, r in prof]
+    # Seven worn sides all the way up; the profile's corners are rounded by blurring it a little.
+    rows, sides = max(20, round(3.4 / (fine.STEP * 1.4))), max(28, round(3.0 / (fine.STEP * 1.4)))
+    high = np.linspace(-.25, 3.0, rows)
+    wide = sum(np.interp(high + d, *zip(*prof)) for d in (-.014, -.005, .005, .014)) / 4
+    top = np.array([[y, k] for y, k in ((3.0, .985), (3.012, .93), (3.018, .5), (3.018, .001))])
+    high, wide = np.concatenate([high, top[:, 0]]), np.concatenate([wide, wide[-1] * top[:, 1]])
+    ang = np.linspace(0, math.tau, sides, endpoint=False)
+    face = sum(np.maximum(np.cos(ang - math.tau * (k + .5) / n), 0) ** 60 for k in range(n)) ** (-1 / 60) * math.cos(math.pi / n)
+    y, x = (np.repeat(high[:, None], sides, 1), np.repeat(ang[None], len(high), 0))
+    r = wide[:, None] * face[None]
+    p = np.stack([np.cos(x) * r * 1.12, np.sin(x) * r * .82, y], -1).reshape(-1, 3)
+    out = np.stack([np.cos(x), np.sin(x), 0 * x], -1).reshape(-1, 3)
+    grit, chips = fine.layers(p * 7, 5, 3), np.clip(fine.layers(p * 2.6, 9, 3) - .28, 0, 1)
+    split = np.exp(-((fine.cracks(p * 1.5 + .2 * grit[:, None], 11)) / .035) ** 2) * np.clip(.2 + 2 * fine.lattice(p * 1.1, 13), 0, 1)
+    calm = 1 - .85 * np.exp(-((p[:, 2] - 1.24) / .26) ** 4) - .85 * np.exp(-((p[:, 2] - 2.2) / .26) ** 4)   # where the marks are cut
+    chips, split = chips * calm, split * calm
+    p = p - out * (.010 * (1 + np.clip(grit, -1, 1)) + .075 * chips + .030 * split)[:, None]
+    p[:, 0] += .03 * np.sin(p[:, 2] * 1.3)
+    p[:, 1] -= .02 * p[:, 2]
 
-    def shade(p, d, cut):
+    def shade(p, d):
         k = noise.noise(p * 1.6)
-        c = mix(b, a, .55 + k * .6) * (.62 if cut else 1)
-        return mix(c, m, max(0, .55 - p.y * .35 + k * .8 + max(0, d.y) * .5))
-    for i in range(len(rings) - 1):
-        cut = i in (2, 3, 4, 6, 7, 8)
-        for k in range(n):
-            q = [rings[i][k], rings[i][(k + 1) % n], rings[i + 1][(k + 1) % n], rings[i + 1][k]]
-            mid = sum(q, Vector()) / 4
-            d = Vector((mid.x, 0, mid.z)).normalized()
-            s.flat([g(p) for p in q[::-1]], shade(mid, d, cut), "solid", g(d))
-    s.flat([g(p) for p in rings[-1][::-1]], shade(rings[-1][0], UP, False), "solid", g(UP))
+        c = mix(b, a, .55 + k * .6) * (.62 if .64 < p.z < .84 or 1.64 < p.z < 1.84 else 1)
+        return mix(c, m, max(0, .55 - p.z * .35 + k * .8 + max(0, d.z) * .5))
+    s.mesh(p, fine.skin(len(high), sides), shade, 1 + .12 * np.clip(grit, -1, 1) - .5 * split - .25 * np.clip(chips * 3, 0, 1), kind="stone")
     glow = plain("6B4C86")
     for f in range(n):  # marks on every other face
         if f % 2:
             continue
         ang = math.tau * (f + .5) / n
         for y, r, marks in ((1.24, .515, ((0, 0, .20, 0), (0, .13, .12, .7), (0, -.13, .12, -.7))), (2.2, .43, ((0, 0, .16, .8), (0, 0, .16, -.8), (0, .16, .10, 0)))):
-            c_ = Vector((math.cos(ang) * r * 1.12, y, math.sin(ang) * r * .82)) * .985 + lean(y) * .5
+            c_ = Vector((math.cos(ang) * r * 1.12, y, math.sin(ang) * r * .82)) + lean(y) * .5
             c_.y = y
             turn = math.atan2(math.cos(ang) / 1.12, math.sin(ang) / .82)
+            out = np.array((math.sin(turn), -math.cos(turn), 0))
             for x, dy, wide, tilt in marks:
-                box(s, (wide, .035, .06), c_ + UP * dy, "6B4C86", (0, turn, tilt), 0, glow)
+                # Sits just proud of the stone that's really there under it.
+                at = c_ + UP * dy
+                off = p - np.array(g(at))
+                way = np.array((math.cos(turn) * math.cos(tilt), math.sin(turn) * math.cos(tilt), math.sin(tilt)))
+                along, up = off @ way, off @ np.cross(out, way)
+                under = (off @ out)[(np.abs(along) < wide / 2 + .02) & (np.abs(up) < .04) & (off @ out > -.3)]
+                at += Vector((math.sin(turn), 0, math.cos(turn))) * (float(np.percentile(under, 90)) + .008 - .06)
+                box(s, (wide, .035, .12), at, "6B4C86", (0, turn, tilt), 0, glow)
     for i in range(8):
         ang = math.tau * i / 8 + rnd(-.2, .2)
         r = rnd(.14, .24)
@@ -489,12 +455,12 @@ def totem():
 def lantern():
     """A hurricane lamp on a crooked iron hook."""
     random.seed(81)
-    s = Shape()
+    s = Fine()
     pipe(s, [(0, -.25, 0), (.02, .8, 0), (0, 1.45, 0), (.06, 1.58, 0), (.18, 1.62, 0), (.28, 1.54, 0), (.27, 1.48, 0)], .018, DARK, 5)
     x = .265
     at = lambda y: (x, 1.06 + y, 0)
     lathe(s, [(0, 0), (.085, 0), (.09, .05), (.05, .075)], at(0), UP, rusty(RED_D, .35, 6), 9, 40)
-    lathe(s, [(.045, .075), (.068, .13), (.062, .19), (.045, .235)], at(0), UP, plain("A9A68F"), 8, 60)
+    lathe(s, [(.045, .075), (.068, .13), (.062, .19), (.045, .235)], at(0), UP, plain("A9A68F"), 8, 60, "glass")
     lathe(s, [(.065, .23), (.075, .245), (.045, .28), (.05, .31), (0, .33)], at(0), UP, rusty(RED_D, .35, 6), 9, 40)
     for sx in (-1, 1):
         pipe(s, [at(.04)[:0] + (x + sx * .085, 1.10, 0), (x + sx * .105, 1.2, 0), (x + sx * .07, 1.32, 0)], .008, DARK, 4)
@@ -505,34 +471,43 @@ def lantern():
 def sign_a():
     """Road warning on a bent steel post."""
     random.seed(82)
-    s = Shape()
+    s = Fine()
     pipe(s, [(0, -.3, 0), (.02, .7, 0), (.10, 1.95, .03)], .03, STEEL, 6)
-    c = Vector((.085, 1.60, .055))
-    tri = lambda r, z: [g(c + Vector((math.sin(a) * r, math.cos(a) * r, z))) for a in (0, -math.tau / 3, math.tau / 3)]
+    c = Vector((.085, 1.60, .072))
     front = g((0, 0, 1))
-    rim, face = rusty(DARK, .3, 5), rusty(YELLOW, .32, 3.5)
-    s.flat(tri(.46, 0), col(DARK), "solid", front)
-    s.flat(tri(.46, -.012)[::-1], col(STEEL) * .8, "solid", -front)
-    q = tri(.395, .005)
-    mid = sum(q, Vector()) / 3
-    for i in range(3):  # cut up small, so the rust has somewhere to show
-        a, b = q[i], q[(i + 1) % 3]
-        for u in range(3):
-            p0, p1 = a.lerp(b, u / 3), a.lerp(b, (u + 1) / 3)
-            for t0, t1 in ((0, .5), (.5, 1)):
-                pts = [p0.lerp(mid, t0), p1.lerp(mid, t0), p1.lerp(mid, t1), p0.lerp(mid, t1)]
-                s.face([s.vert(p, front, face(p, front)) for p in (pts if t1 < 1 else pts[:3])], "solid")
-    s.flat([g(c + Vector(p)) for p in ((-.022, -.02, .012), (.022, -.02, .012), (.038, .21, .012), (-.038, .21, .012))], col(DARK), "solid", front)
-    s.flat([g(c + Vector((math.cos(a) * .034, -.085 + math.sin(a) * .034, .012))) for a in [math.tau * k / 7 for k in range(7)]], col(DARK), "solid", front)
-    for x, y in ((.1, .02), (-.12, -.12), (.17, -.14)):  # shot through
-        s.flat([g(c + Vector((x + math.cos(a) * .016, y + math.sin(a) * .016, .014))) for a in [math.tau * k / 5 for k in range(5)]], col(CHAR), "solid", front)
+    holes = ((.1, .02), (-.12, -.12), (.17, -.14))
+    k = int(min(110, .8 / fine.STEP))
+    at = [(i, j) for i in range(k + 1) for j in range(k + 1 - i)]
+    row = {q: n for n, q in enumerate(at)}
+    corner = np.array([(math.sin(q) * .46, math.cos(q) * .46) for q in (0, -math.tau / 3, math.tau / 3)])
+    w = np.array([(k - i - j, i, j) for i, j in at]) / k
+    flat = w @ corner
+    rim = w.min(1) * .69                                 # how far in from the nearest edge
+    flat *= (1 - .04 * np.clip(w.max(1) - .90, 0, 1) * 10 * (w.max(1) > .90))[:, None]      # blunt corners
+    dent = sum(np.exp(-((flat[:, 0] - x) ** 2 + (flat[:, 1] - y) ** 2) / .0011) for x, y in holes)
+    bend = .010 * fine.lattice(np.stack([flat[:, 0] * 4, flat[:, 1] * 4, 0 * rim], 1), 3)
+    raised = .006 * np.exp(-((rim - .030) / .008) ** 2)
+    tris = [(row[i, j], row[i + 1, j], row[i, j + 1]) for i in range(k) for j in range(k - i)] + [(row[i + 1, j], row[i + 1, j + 1], row[i, j + 1]) for i in range(k - 1) for j in range(k - 1 - i)]
+    face, edge = rusty(YELLOW, .32, 3.5), rusty(DARK, .3, 5)
+    for side, lift in ((1, 0), (-1, -.004)):
+        p = np.stack([c.x + flat[:, 0], -(c.z + lift + bend + raised - .018 * dent), c.y + flat[:, 1]], 1)
+        t = np.array(tris)
+        if (np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]) @ np.array(front)).sum() * side < 0:
+            t = t[:, ::-1]
+        margin = iter(rim.tolist())
+        back = rusty(STEEL, .35, 4)
+        s.mesh(p, t, (lambda q, n: (edge if next(margin) < .034 else face)(q, n)) if side > 0 else back, 1 - .45 * np.clip(dent, 0, 1))
+    s.flat([g(c + Vector(p)) for p in ((-.022, -.02, .015), (.022, -.02, .015), (.038, .21, .015), (-.038, .21, .015))], col(DARK), "solid", front)
+    s.flat([g(c + Vector((math.cos(a) * .034, -.085 + math.sin(a) * .034, .015))) for a in [math.tau * k / 24 for k in range(24)]], col(DARK), "solid", front)
+    for x, y in holes:  # shot through
+        s.flat([g(c + Vector((x + math.cos(a) * .016, y + math.sin(a) * .016, -.006))) for a in [math.tau * k / 12 for k in range(12)]], col(CHAR), "solid", front)
     return [s.build("body")]
 
 
 def sign_b():
     """Boards nailed to a post: a red cross, and an arrow away from here."""
     random.seed(83)
-    s = Shape()
+    s = Fine("wood")
     rod(s, (0, -.3, 0), (-.05, 1.75, 0), .05, TIMBER_D, .042, 7)
     for i, (y, w, a) in enumerate(((1.50, .92, .05), (1.32, .86, .03))):
         box(s, (w, .165, .03), (-.02 + i * .03, y, .06), PINEWOOD if i else TIMBER, (0, 0, a), .008)
@@ -552,8 +527,8 @@ def sign_b():
 def camp_gear():
     """A rolled mat, a fuel can, and some empty tins."""
     random.seed(84)
-    s = Shape()
-    lathe(s, [(0, -.32), (.05, -.32), (.05, -.30), (.09, -.30), (.09, -.32), (.125, -.31), (.125, .31), (.09, .32), (0, .30)], (-.30, .125, .05), (1, 0, .25), worn(CANVAS_B, .2, .2), 9, 40)
+    s = Fine()
+    lathe(s, [(0, -.32), (.05, -.32), (.05, -.30), (.09, -.30), (.09, -.32), (.125, -.31), (.125, .31), (.09, .32), (0, .30)], (-.30, .125, .05), (1, 0, .25), worn(CANVAS_B, .2, .2), 9, 40, "cloth")
     for k in (-.18, .18):
         lathe(s, [(.130, -.018), (.130, .018)], (-.30 + k, .125, .05 + k * .25), (1, 0, .25), worn(TIMBER_D), 9, 60)
     x, z = .28, -.05
@@ -578,6 +553,9 @@ MODELS = [
     ("lantern", lantern), ("sign_a", sign_a), ("sign_b", sign_b), ("camp_gear", camp_gear),
     ("tent", tent), ("tent_b", tent_b), ("watchtower", watchtower),
 ]
+# Thousands of triangles to aim for.
+SIZES = {"crate": 60, "crate_b": 60, "ammo_box": 55, "barrel": 50, "barrel_b": 50, "case": 55, "sack": 55, "campfire": 60, "sandbags": 85, "totem": 90,
+         "lantern": 50, "sign_a": 50, "sign_b": 50, "camp_gear": 60, "tent": 90, "tent_b": 90, "watchtower": 85}
 OPEN = ("crate", "crate_b", "ammo_box", "case")   # shown shut and open in the picture
 
 
@@ -604,14 +582,14 @@ def main():
     bpy.context.view_layer.active_layer_collection = bpy.context.view_layer.layer_collection.children["Props"]
     x, row, spots = 0, 0, {}
     for name, build in MODELS:
-        obs = build()
+        obs = tuned(build, SIZES[name] * 1000)
         bpy.ops.object.select_all(action='DESELECT')
         for o in obs:
             o.select_set(True)
         bpy.context.view_layer.objects.active = obs[0]
         bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, name + ".glb"), export_format='GLB', use_selection=True, export_yup=True, export_vertex_color='ACTIVE')
         surfaces.finish(os.path.join(OUT, name + ".glb"), "island")
-        print("BUILT %-12s %5d tris" % (name, sum(len(p.vertices) - 2 for o in obs for p in o.data.polygons)))
+        print("BUILT %-12s %5d tris, a corner every %.1f mm" % (name, sum(len(p.vertices) - 2 for o in obs for p in o.data.polygons), fine.STEP * 1000))
         if name == "campfire":
             x, row = 0, -3.2
         if name == "tent":

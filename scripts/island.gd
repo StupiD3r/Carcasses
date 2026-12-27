@@ -637,16 +637,37 @@ func _solid(model: String, p: Vector3, turn: float) -> void:
 	props.add_child(m)
 	m.position = p
 	m.rotation.y = turn
-	for mi in m.find_children("*", "MeshInstance3D", true, false):
-		if mi.name == "soft":  # ropes and pegs
-			continue
+	for part in _shapes_of(model):
 		var body := StaticBody3D.new()
 		var col := CollisionShape3D.new()
-		var shape: ConcavePolygonShape3D = mi.mesh.create_trimesh_shape()
-		shape.backface_collision = true
-		col.shape = shape
+		col.shape = part[0]
 		body.add_child(col)
-		mi.add_child(body)
+		body.transform = part[1]
+		m.add_child(body)
+
+
+static var _shapes := {}  # model -> [[shape, where it sits], ...]
+
+## What you bump into. Finely detailed models have a light stand-in under shapes/ for this.
+func _shapes_of(model: String) -> Array:
+	if not _shapes.has(model):
+		var light := DIR + "shapes/" + model + ".glb"
+		var src: Node3D = load(light if ResourceLoader.exists(light) else DIR + model + ".glb").instantiate()
+		var parts := []
+		for mi: MeshInstance3D in src.find_children("*", "MeshInstance3D", true, false):
+			if mi.name == "soft":  # ropes and pegs
+				continue
+			var shape: ConcavePolygonShape3D = mi.mesh.create_trimesh_shape()
+			shape.backface_collision = true
+			var at := mi.transform
+			var up := mi.get_parent()
+			while up != src and up is Node3D:
+				at = up.transform * at
+				up = up.get_parent()
+			parts.append([shape, at])
+		src.free()
+		_shapes[model] = parts
+	return _shapes[model]
 
 
 func _make(kind: String) -> Node3D:

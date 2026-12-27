@@ -91,10 +91,10 @@ def grain(p):
     return np.array([[1., 0, 0], [0, 0, 1], [0, 1, 0]])
 
 
-def place(pos, tri, colour, folder, model, mat):
+def place(pos, tri, colour, folder, model, mat, told=None):
     out = np.zeros((len(pos), 4), np.float32)
     upright = np.array([[1., 0, 0], [0, 0, 1], [0, 1, 0]])
-    if mat.startswith("t_") or mat in ("glove", "glove_d", "sleeve", "leaf_still"):   # one skin all over
+    if told is None and mat in ("glove", "glove_d", "sleeve", "leaf_still") or mat.startswith("t_"):   # one skin all over
         out[:, :3] = pos @ upright.T
         out[:, 3] = NAMED.get(mat, PLAIN)
         return out
@@ -103,7 +103,7 @@ def place(pos, tri, colour, folder, model, mat):
     cuts = np.flatnonzero(np.diff(part[order])) + 1
     for i, who in enumerate(np.split(order, cuts)):
         p = pos[who]
-        kind = surface_of(folder, model, mat, colour[who].mean(0) if colour is not None else np.zeros(3))
+        kind = told[who[0]] if told is not None else surface_of(folder, model, mat, colour[who].mean(0) if colour is not None else np.zeros(3))
         axes = grain(p) if kind in (BARK, WOOD, METAL) else upright
         shift = np.array([(i * .618) % 1, (i * .414) % 1, (i * .732) % 1]) * 3.0   # so no two planks match
         out[who, :3] = (p - p.mean(0)) @ axes.T + shift
@@ -141,8 +141,18 @@ def stamp(path, folder, model):
             if mat in SKIPPED or mesh["name"].startswith("far"):
                 continue
             pos = read(at["POSITION"]).astype(np.float64)
-            colour = read(at["COLOR_0"]).astype(np.float64)[:, :3] / 65535 if "COLOR_0" in at else None
-            spots = place(pos, read(p["indices"]).reshape(-1, 3).astype(np.int64), colour, folder, model, mat)
+            colour = told = None
+            if "COLOR_0" in at:
+                colour = read(at["COLOR_0"]).astype(np.float64) / 65535
+                if colour[:, 3].max() < .9:   # the pieces say what they are (see fine.py): note it, and clear it
+                    told = np.round(colour[:, 3] * 20).astype(int) - 1
+                    a = j["accessors"][at["COLOR_0"]]
+                    start = j["bufferViews"][a["bufferView"]].get("byteOffset", 0) + a.get("byteOffset", 0)
+                    whole = read(at["COLOR_0"]).copy()
+                    whole[:, 3] = 65535
+                    bin_[start:start + whole.nbytes] = whole.tobytes()
+                colour = colour[:, :3]
+            spots = place(pos, read(p["indices"]).reshape(-1, 3).astype(np.int64), colour, folder, model, mat, told)
             for k in np.unique(spots[:, 3]):
                 said[int(k)] = said.get(int(k), 0) + int((spots[:, 3] == k).sum())
             for name, two in (("TEXCOORD_2", spots[:, :2]), ("TEXCOORD_3", spots[:, 2:])):
