@@ -1,5 +1,5 @@
-"""Builds the builder's mallet. The building pieces it used to make now come from build_kit.py, which
-keeps these originals as a backup: they are still made for structures.blend, but no longer exported.
+"""The first, simple building pieces and mallet. The game's own now come from build_kit.py and build_items.py;
+build_kit.py keeps these as a backup, so they are still made for structures.blend, but no longer exported.
 
 Run:  blender --background --factory-startup --python build_structures.py -- <glb output folder>
 Writes structures.blend next to this file, and one .glb per piece.
@@ -264,7 +264,7 @@ def mallet():
 MODELS = [(f.__name__, f) for f in (floor, legs, wall, window, doorway, door, gable, roof, stairs, pillar, palisade, spikes, chest, campfire, mallet)]
 
 
-KEPT = ["mallet"]
+KEPT = []
 
 
 def main():

@@ -195,7 +195,7 @@ func _refresh_hand(force := true) -> void:
 	var arm := _add_arms(holder, "arm_tool" if tier > 0 else "arm_fist")
 	var m: Node3D = null
 	if tier > 0:
-		m = Models.spawn(Builder.Piece.DIR + "mallet.glb" if tool == "mallet" else "%s%s_%d.glb" % [ITEMS, tool, tier])
+		m = Models.spawn(ITEMS + "mallet.glb" if tool == "mallet" else "%s%s_%d.glb" % [ITEMS, tool, tier])
 		m.rotation.y = 0.45 if tool == "sword" else 0.8  # turned in the fist, so you see its side
 		holder.add_child(m)
 	hand.grip(holder, arm, m)

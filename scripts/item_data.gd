@@ -76,8 +76,7 @@ static func _build() -> Dictionary:
 		"gun": {"damage": 11.5, "rate": 12.0, "mag": 30, "ammo": "ammo_556", "auto": true, "reload": 2.0, "noise": 60.0,
 			"spread": 0.026, "aim_spread": 0.002, "bloom": 0.005, "kick": 0.013, "sound": "shot_carbine", "arms": GUNS + "arms_carbine.glb",
 			"sight": 0.1155, "muzzle": Vector3(0, 0.05, -0.58), "hip": Vector3(0.115, -0.17, -0.30), "aim_z": -0.24,
-			"to_mag": Vector3(0, -0.10, 0.09), "to_bolt": Vector3(0.022, 0.075, -0.045), "scope_at": Vector3(0, 0.0875, -0.07),
-			"scope_clears": AABB(Vector3(-0.03, 0.0875, -0.10), Vector3(0.06, 0.06, 0.07))}}  # the red dot makes way
+			"to_mag": Vector3(0, -0.10, 0.09), "to_bolt": Vector3(0.022, 0.075, -0.045), "scope_at": Vector3(0, 0.0875, -0.07)}}
 	d["pistol"] = {"name": "Pistol", "size": Vector2i(2, 1), "weight": 0.9, "color": C_GEAR, "slot": "pistol", "tier": 1,
 		"model": GUNS + "pistol.glb", "rot": Vector3(0, -PI / 2, 0), "desc": "Sidearm. One shot per click. Key 2.",
 		"gun": {"damage": 14.0, "rate": 7.0, "mag": 15, "ammo": "ammo_9", "auto": false, "reload": 1.4, "noise": 45.0,
@@ -86,13 +85,13 @@ static func _build() -> Dictionary:
 			"to_mag": Vector3(0, -0.05, 0.02)}}
 	# Rifle attachments. `part` says where each goes ("kind") and what it changes.
 	d["extmag"] = {"name": "Extended Mag", "size": Vector2i(1, 2), "weight": 0.4, "color": C_AMMO,
-		"model": GUNS + "extmag.tscn", "rot": Vector3(0, PI / 2, 0), "part": {"kind": "mag", "rounds": 15},
+		"model": GUNS + "extmag.glb", "rot": Vector3(0, PI / 2, 0), "part": {"kind": "mag", "rounds": 15},
 		"desc": "Rifle attachment. +15 rounds in the magazine."}
 	d["suppressor"] = {"name": "Suppressor", "size": Vector2i(2, 1), "weight": 0.5, "color": C_GEAR,
-		"model": GUNS + "suppressor.tscn", "rot": Vector3(0, -PI / 2, 0), "part": {"kind": "muzzle", "damage": 1.25, "noise": 0.3},
+		"model": GUNS + "suppressor.glb", "rot": Vector3(0, -PI / 2, 0), "part": {"kind": "muzzle", "damage": 1.25, "noise": 0.3},
 		"desc": "Rifle attachment. +25% damage, and far quieter."}
 	d["scope"] = {"name": "Scope", "size": Vector2i(2, 1), "weight": 0.5, "color": C_RARE,
-		"model": GUNS + "scope.tscn", "rot": Vector3(0, -PI / 2, 0), "part": {"kind": "sight", "zoom": 20.0, "aim_spread": 0.3},
+		"model": GUNS + "scope.glb", "rot": Vector3(0, -PI / 2, 0), "part": {"kind": "sight", "zoom": 20.0, "aim_spread": 0.3},
 		"desc": "Rifle attachment. Aim for a 4x view and steadier shots."}
 	for a in [["ammo_9", "Pistol Ammo", 0.012, "PISTOL"], ["ammo_762", "AK Ammo", 0.018, "AK"], ["ammo_556", "Carbine Ammo", 0.012, "CARB"]]:
 		d[a[0]] = {"name": a[1], "size": Vector2i(1, 1), "stack": 60, "weight": a[2], "color": C_AMMO, "tag": a[3],

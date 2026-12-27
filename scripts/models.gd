@@ -216,59 +216,6 @@ func outline(path: String) -> Array:
 	return _outlines[path]
 
 
-## The separate parts a surface is made of, each as a list of where its triangles start in the index.
-## Triangles that share a corner belong to the same part.
-func _loose_parts(verts: PackedVector3Array, index: PackedInt32Array) -> Dictionary:
-	var spot := {}
-	var root := PackedInt32Array()
-	root.resize(verts.size())
-	for i in verts.size():
-		var key := Vector3i((verts[i] * 2000.0).round())
-		root[i] = spot.get_or_add(key, i)
-	var find := func(i: int) -> int:
-		while root[i] != i:
-			root[i] = root[root[i]]
-			i = root[i]
-		return i
-	for t in range(0, index.size(), 3):
-		var a: int = find.call(index[t])
-		for k in [1, 2]:
-			root[find.call(index[t + k])] = a
-	var parts := {}
-	for t in range(0, index.size(), 3):
-		parts.get_or_add(find.call(index[t]), []).append(t)
-	return parts
-
-
-## A mesh taken apart: `sort` is given the box around each loose part and says which pile it goes on.
-## Returns pile -> mesh.
-func take_apart(mesh: Mesh, sort: Callable) -> Dictionary:
-	var out := {}
-	for s in mesh.get_surface_count():
-		var arrays := mesh.surface_get_arrays(s)
-		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-		var piles := {}
-		var parts := _loose_parts(verts, index)
-		for r in parts:
-			var box := AABB(verts[index[parts[r][0]]], Vector3.ZERO)
-			for t: int in parts[r]:
-				for k in 3:
-					box = box.expand(verts[index[t + k]])
-			var pile: PackedInt32Array = piles.get_or_add(sort.call(box), PackedInt32Array())
-			for t: int in parts[r]:
-				pile.append_array([index[t], index[t + 1], index[t + 2]])
-			piles[sort.call(box)] = pile
-		for key in piles:
-			var part := arrays.duplicate()
-			part[Mesh.ARRAY_INDEX] = piles[key]
-			var m: ArrayMesh = out.get_or_add(key, ArrayMesh.new())
-			# Say how the corners' surface numbers are stored, or they'd be read as bytes.
-			m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, part, [], {}, mesh.surface_get_format(s) & (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT))
-			m.surface_set_material(m.get_surface_count() - 1, mesh.surface_get_material(s))
-	return out
-
-
 ## Spawn and uniformly scale a model so it is `height` metres tall.
 func spawn_sized(path: String, height: float) -> Node3D:
 	var node := spawn(path)

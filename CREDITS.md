@@ -11,8 +11,8 @@ Downloaded 2026-12-21. The full original downloads are kept outside the project 
 
 The six playable characters in `assets/characters/` are original, made for this game in Blender. Their source is in `art/`.
 
-The guns, first-person arms, grenade and ammo boxes in `assets/guns/`, and the synthesised gun sounds in
-`assets/sounds/`, are original to this project. Source: `art/` (`build_guns.py`, `build_sounds.py`).
+The guns, their attachments, first-person arms, grenade and ammo boxes in `assets/guns/`, and the synthesised gun
+sounds in `assets/sounds/`, are original to this project. Source: `art/` (`build_guns.py`, `keen.py`, `build_sounds.py`).
 
 The scenery in `assets/island/` (trees, rocks, plants, camps, crates, barrels, supply cases, totems) and the shaders in
 `shaders/` are original to this project. Source: `art/build_island.py`.
@@ -22,7 +22,7 @@ The enemies in `assets/enemies/` are original to this project. Source: `art/buil
 The tools, bow, supplies, clothing and bags in `assets/items/` are original to this project, and the item icons are
 renders of them. Source: `art/build_items.py`.
 
-The building pieces and mallet in `assets/structures/` are original too (`build_structures.py` in the same folder).
+The building pieces in `assets/structures/` are original too (`build_kit.py` in the same folder).
 
 The bed, rain barrel, water bottle, grilled fish and stew are original as well: simple shapes put together as Godot
 scenes (`.tscn`), with no Blender source.

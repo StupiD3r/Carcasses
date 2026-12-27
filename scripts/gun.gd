@@ -132,10 +132,9 @@ func _fit_parts(body: Node3D) -> void:
 		can.position = stats["muzzle"]
 		body.add_child(can)
 	if _parts.has("sight"):
-		if stats.has("scope_clears"):
-			var frame := body.find_child("body", true, false) as MeshInstance3D
-			var region: AABB = stats["scope_clears"]
-			frame.mesh = Models.take_apart(frame.mesh, func(box: AABB) -> int: return int(region.encloses(box)))[0]
+		var red_dot := body.find_child("sight", true, false) as Node3D
+		if red_dot:
+			red_dot.visible = false   # makes way for the scope
 		var scope := Models.spawn(item.Data.DEFS[_parts["sight"]]["model"])
 		scope.position = stats["scope_at"]
 		body.add_child(scope)

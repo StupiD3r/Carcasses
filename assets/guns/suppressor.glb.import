@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://pp26rrkodcsx"
-path="res://.godot/imported/mallet.glb-1832e682ce2de9e53abb033e50594867.scn"
+uid="uid://drl316m2tmpbh"
+path="res://.godot/imported/suppressor.glb-6ae3067df4541ef19376dcfd9c97e287.scn"
 
 [deps]
 
-source_file="res://assets/structures/mallet.glb"
-dest_files=["res://.godot/imported/mallet.glb-1832e682ce2de9e53abb033e50594867.scn"]
+source_file="res://assets/guns/suppressor.glb"
+dest_files=["res://.godot/imported/suppressor.glb-6ae3067df4541ef19376dcfd9c97e287.scn"]
 
 [params]
 
