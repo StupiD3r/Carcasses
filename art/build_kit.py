@@ -18,11 +18,11 @@ import numpy as np
 from mathutils import Vector, Matrix, noise
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import build_landmarks as L
+import pieces as L
 import build_props as P
 import fine
 from fine import Fine, box, plate, rod, pipe, lathe, slab, sweep, layers, lattice, skin, carve, tuned
-from build_landmarks import g
+from pieces import g
 from build_island import col, mix, rnd, worn, material, OUT, HERE, MOSS
 import surfaces
 

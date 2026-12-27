@@ -3,136 +3,44 @@
 Run:  blender --background --factory-startup --python build_landmarks.py -- <glb output folder>
 Writes landmarks.blend and preview_landmarks.png next to this file, and one .glb per model.
 
-Shares its helpers, colours and materials with build_island.py. Positions here are written the way the
+Each comes to 50-130 thousand triangles by way of fine.py, bar the small ones; SIZES says how many. The
+lighter ones from before are in archive-landmarks, and in assets/landmarks/shapes, where they cast the
+shadows: if a landmark changes shape, that wants changing too. Positions here are written the way the
 game sees them, (x, up, towards you), because missions.gd puts collision boxes at the same places.
 """
-import bpy, bmesh, math, os, sys, random
+import bpy, math, os, sys, random
+import numpy as np
 from mathutils import Vector, Matrix, noise
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import build_island as I
-from build_island import Shape, col, mix, rnd, worn, boulder, OUT, HERE
+import fine
+from fine import Fine, box, plate, rod, pipe, lathe, dish, corrugated, bag, stone, loft, tuned
+from pieces import g, sag, rusty, studio, STEEL, DARK, RUST, PALE, OLIVE, OLIVE_L, CONCRETE, TIMBER, TIMBER_D, ORANGE, GLASS, CABLE, LED
+from build_island import col, mix, rnd, worn, OUT, HERE
+from build_kit import log
 import surfaces
 
-STEEL, DARK, RUST, PALE = "5B5A55", "33343A", "7A3F30", "A39C8B"
-OLIVE, OLIVE_L, CONCRETE, TIMBER, TIMBER_D = "4F553F", "666B4C", "77746B", "65503A", "4A3B2C"
-ORANGE, GLASS, CABLE, LED = "B4562F", "1E2A2C", "26272B", "4F8A5A"
+SCREEN, YELLOW, CUT = "2E4A3C", "B79B45", "A58A63"
+fine.BARE |= {CABLE, GLASS, LED, SCREEN}
+fine.STONY |= {CONCRETE}
 
-
-# --- Building blocks, in the game's axes -----------------------------------
-
-def g(p):
-    """Game (x, up, towards you) to Blender."""
-    return Vector((p[0], -p[2], p[1]))
-
-
-def rusty(c, amount=.5, scale=2.2):
-    """Paint with rust breaking through."""
-    base, rust = col(c), col("5A3524")
-    off = Vector((rnd(0, 50), rnd(0, 50), rnd(0, 50)))
-    k0 = rnd(.92, 1.06)
-    return lambda p, n: mix(base, rust, (noise.noise(p * scale + off) + amount - .5) * 2) * k0 * (1 - .3 * max(0, 1 - max(p.z, 0) / .4))
-
-
-def box(s, size, at, c, rot=(0, 0, 0), bevel=.012, paint=None):
-    I.box(s, (size[0], size[2], size[1]), g(at), c, (rot[0], -rot[2], rot[1]), bevel, paint)
-
-
-def plate(s, a, b, wide, w, t, c, paint=None):
-    """A flat bar from a to b, `w` across in the direction `wide` and `t` thick."""
-    a, b, u = g(a), g(b), g(wide)
-    d = (b - a).normalized()
-    u = (u - d * u.dot(d)).normalized()
-    n = d.cross(u)
-    bm = bmesh.new()
-    bmesh.ops.create_cube(bm, size=1)
-    m = Matrix((u * w, n * t, b - a)).transposed().to_4x4()
-    s.bmesh(bm, paint or worn(c), "solid", Matrix.Translation((a + b) / 2) @ m, 20)
-
-
-def rod(s, a, b, r, c, r2=None, n=8, caps=True, paint=None):
-    a, b = g(a), g(b)
-    bm = bmesh.new()
-    bmesh.ops.create_cone(bm, segments=n, radius1=r, radius2=r if r2 is None else r2, depth=(b - a).length, cap_ends=caps)
-    s.bmesh(bm, paint or worn(c), "solid", Matrix.Translation((a + b) / 2) @ (b - a).to_track_quat('Z', 'Y').to_matrix().to_4x4(), 50 if n > 5 else 20)
-
-
-def pipe(s, pts, r, c, n=6):
-    for a, b in zip(pts, pts[1:]):
-        rod(s, a, b, r, c, n=n, caps=False)
-
-
-def sag(a, b, drop, steps=5):
-    a, b = Vector(a), Vector(b)
-    return [a.lerp(b, i / steps) - Vector((0, drop * math.sin(math.pi * i / steps), 0)) for i in range(steps + 1)]
-
-
-def lathe(s, prof, at, facing, paint, n=16, smooth=40):
-    """Spin a profile of (radius, along) around the direction it faces."""
-    bm = bmesh.new()
-    rings = []
-    for r, z in prof:
-        rings.append([bm.verts.new((math.cos(math.tau * k / n) * r, math.sin(math.tau * k / n) * r, z)) for k in range(n)] if r > 0 else [bm.verts.new((0, 0, z))])
-    for a, b in zip(rings, rings[1:]):
-        for k in range(n):
-            j = (k + 1) % n
-            f = ([a[k], a[j], b[j], b[k]] if len(a) > 1 and len(b) > 1 else [a[0], b[j], b[k]] if len(a) == 1 else [a[k], a[j], b[0]])
-            bm.faces.new(f)
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
-    s.bmesh(bm, paint, "solid", Matrix.Translation(g(at)) @ g(facing).to_track_quat('Z', 'Y').to_matrix().to_4x4(), smooth)
-
-
-def dish(s, r, at, facing, c=PALE, n=20, ribs=0):
-    """A bowl with a rolled rim, a feed on three arms and, if big, ribs behind."""
-    deep = r * .34
-    curve = lambda k: deep * k * k
-    prof = [(0, 0)] + [(r * k, curve(k)) for k in (.35, .7, 1)] + [(r * 1.03, deep + .01), (r * 1.03, deep - .05)] + [(r * k, curve(k) - .05) for k in (.7, .35)] + [(0, -.05)]
-    lathe(s, prof, at, facing, rusty(c, .06, 1.4), n, 35)
-    q = g(facing).to_track_quat('Z', 'Y')
-    back = lambda v: (lambda b: (b.x, b.z, -b.y))(g(at) + q @ Vector(v))   # local to the bowl -> game
-    focus = (0, 0, r * .85)
-    for k in range(3):
-        a = math.tau * k / 3 + .5
-        rod(s, back((math.cos(a) * r * .92, math.sin(a) * r * .92, curve(.92))), back(focus), .012 + r * .008, STEEL, n=4, caps=False)
-    rod(s, back((0, 0, r * .72)), back((0, 0, r * .95)), r * .09, DARK, r * .05, 8)
-    for k in range(ribs):
-        a = math.tau * k / ribs
-        c_, s_ = math.cos(a), math.sin(a)
-        for k0, k1 in ((.08, .5), (.5, .97)):
-            plate(s, back((c_ * r * k0, s_ * r * k0, curve(k0) - .13)), back((c_ * r * k1, s_ * r * k1, curve(k1) - .13)), facing, .10, .03, STEEL)
-
-
-def corrugated(s, wide, long, at, c, rot=(0, 0, 0), waves=12, amp=.03, paint=None):
-    """Tin sheet lying flat, its ridges running along `long`."""
-    paint = paint or rusty(c, .45, 1.1)
-    r = Matrix.Rotation(rot[1], 4, 'Z') @ Matrix.Rotation(-rot[2], 4, 'Y') @ Matrix.Rotation(rot[0], 4, 'X')
-    bm = bmesh.new()
-    rows = []
-    for side in (0, -.02):
-        for y in (-long / 2, 0, long / 2):
-            rows.append([bm.verts.new((-wide / 2 + wide * i / (waves * 2), y, (amp if i % 2 else -amp) + side)) for i in range(waves * 2 + 1)])
-    for lo, hi, up in ((0, 1, 1), (1, 2, 1), (3, 4, 0), (4, 5, 0), (3, 0, 1), (2, 5, 1)):
-        for i in range(waves * 2):
-            f = [rows[lo][i], rows[lo][i + 1], rows[hi][i + 1], rows[hi][i]]
-            bm.faces.new(f if up else f[::-1])
-    s.bmesh(bm, paint, "solid", Matrix.Translation(g(at)) @ r, 10)
+# Thousands of triangles to aim for.
+SIZES = {"radio_tower": 120, "generator": 60, "relay_station": 90, "relay_console": 90, "field_radio": 50, "radar_plot": 15, "radar_parts": 50,
+         "radar_base": 70, "radar_mast": 50, "radar_dish": 75, "signal_ring": 60, "signal_wood": 60, "marker_flag": 8, "helicopter": 110,
+         "rotor_main": 12, "rotor_tail": 8}
 
 
 def bolts(s, spots, r=.035, c=DARK, up=(0, 1, 0)):
     for p in spots:
-        e = Vector(p) + Vector(up) * .05
-        rod(s, p, e, r, c, n=6)
-
-
-def cloth_label(s, at, wide, high, c, rot=(0, 0, 0)):
-    box(s, (wide, high, .012), at, c, rot, 0)
+        rod(s, p, Vector(p) + Vector(up) * .05, r, c, n=6)
 
 
 # --- Mission 1: the radio tower --------------------------------------------
 
 def radio_tower():
     random.seed(21)
-    s = Shape()
+    s = Fine()
+    s.simple = True      # hundreds of thin bars
     high, wide, top, bays = 24.0, 1.7, .32, 8
     half = lambda y: wide + (top - wide) * y / high
     corner = lambda i, y: Vector((half(y) * (1, 1, -1, -1)[i % 4], y, half(y) * (1, -1, -1, 1)[i % 4]))
@@ -179,7 +87,7 @@ def radio_tower():
         x, z = math.cos(a) * .36, math.sin(a) * .62 + .04
         plate(s, (x, 3.4, foot(3.4) + z), (x, 15.55, foot(15.55) + z), (1, 0, 0), .04, .012, STEEL)
     box(s, (.56, 1.9, .04), (0, 1.75, foot(1.75) + .08), RUST, (-.057, 0, 0), .01, rusty(RUST, .5))
-    box(s, (.34, .34, .02), (0, 2.1, foot(2.1) + .115), "B79B45", (-.057, 0, 0), 0)
+    box(s, (.34, .34, .02), (0, 2.1, foot(2.1) + .115), YELLOW, (-.057, 0, 0), 0)
     box(s, (.05, .17, .02), (0, 2.13, foot(2.1) + .13), DARK, (-.057, 0, 0), 0)
     box(s, (.05, .04, .02), (0, 2.0, foot(2.1) + .135), DARK, (-.057, 0, 0), 0)
     # A platform to work from.
@@ -203,8 +111,8 @@ def radio_tower():
     # What it is all for.
     for a, y, r in ((.5, 18.6, .75), (2.5, 17.9, .6), (4.4, 19.4, .65)):
         d = Vector((math.sin(a), 0, math.cos(a)))
-        rod(s, d * .3 + Vector((0, y, 0)), d * .8 + Vector((0, y, 0)), .05, STEEL)
-        dish(s, r, d * .8 + Vector((0, y, 0)), d, n=16)
+        rod(s, d * .3 + Vector((0, y, 0)), d * 1.05 + Vector((0, y, 0)), .05, STEEL)
+        dish(s, r, d * 1.05 + Vector((0, y, 0)), d, n=16)     # far enough out to clear the legs
     for i in range(4):  # upright panels
         a = i * math.pi / 2 + math.pi / 4
         d = Vector((math.sin(a), 0, math.cos(a)))
@@ -232,7 +140,7 @@ def radio_tower():
 
 def generator():
     random.seed(22)
-    s = Shape()
+    s = Fine()
     box(s, (2.2, 1.6, 1.3), (0, -.65, 0), CONCRETE, bevel=.05)
     for z in (-.36, .36):
         box(s, (1.95, .10, .10), (0, .20, z), DARK)
@@ -254,7 +162,7 @@ def generator():
     for i in range(4):
         box(s, (.05, .10, .04), (.32 + i * .11, .62, .51), DARK, bevel=0)
         box(s, (.03, .05, .05), (.32 + i * .11, .64 if i % 2 else .60, .53), PALE, bevel=0)
-    box(s, (.4, .05, .01), (.5, .51, .503), "B79B45", bevel=0)
+    box(s, (.4, .05, .01), (.5, .51, .503), YELLOW, bevel=0)
     rod(s, (-.6, 1.12, -.2), (-.6, 1.62, -.2), .055, DARK, n=10, paint=rusty(DARK, .6))
     rod(s, (-.6, 1.30, -.2), (-.6, 1.52, -.2), .095, RUST, n=10, paint=rusty(RUST, .5))
     box(s, (.18, .015, .16), (-.66, 1.66, -.2), RUST, (0, 0, -.5), 0)
@@ -270,7 +178,7 @@ def generator():
 
 def relay_station():
     random.seed(23)
-    s = Shape()
+    s = Fine()
     box(s, (5.0, 1.8, 3.6), (0, -.8, 0), CONCRETE, bevel=.06)
     for x in (-2.2, 2.2):
         for z, h in ((-1.5, 2.6), (1.5, 2.95)):
@@ -288,7 +196,7 @@ def relay_station():
     # Sandbags along one side, low.
     for row in range(3):
         for i in range(5 - row % 2):
-            lathe(s, [(0, -.27), (.10, -.24), (.13, -.1), (.13, .1), (.10, .24), (0, .27)], (-2.42, .2 + row * .2, -1.0 + (i + (row % 2) * .5) * .54), (rnd(-.06, .06), 0, 1), worn("8C7B66", .2), 7, 70)
+            bag(s, (-2.42, .2 + row * .2, -1.0 + (i + (row % 2) * .5) * .54), (.275, .115, .15), math.pi / 2 + rnd(-.06, .06), "93805A")
     # The mast behind, with its dish, and a whip aerial.
     rod(s, (1.7, -.5, -1.85), (1.7, 6.25, -1.85), .065, PALE, .045, 8, paint=rusty(PALE, .25))
     for y in (1.0, 2.2):
@@ -307,7 +215,7 @@ def relay_station():
     lathe(s, [(0, 0), (.09, 0), (.09, .04), (.06, .06), (.075, .14), (.06, .22), (.09, .24), (.03, .30), (0, .30)], (0, 2.15, .6), (0, 1, 0), worn(RUST), 8, 30)
     # A board with what's left of a map.
     box(s, (.9, .62, .03), (0, 1.95, -1.42), TIMBER, bevel=.01)
-    box(s, (.74, .48, .01), (.01, 1.95, -1.40), "B8AD8E", (0, 0, .03), 0)
+    box(s, (.74, .48, .01), (.01, 1.95, -1.40), "B8AD8E", (0, 0, .03), 0, kind="cloth")
     for x, y in ((-.2, 2.05), (.1, 1.9), (.22, 2.08)):
         box(s, (.04, .04, .012), (x, y, -1.392), RUST, bevel=0)
     return s
@@ -315,7 +223,7 @@ def relay_station():
 
 def relay_console():
     random.seed(24)
-    s = Shape()
+    s = Fine()
     for x in (-1.25, 1.25):
         box(s, (.75, 1.9, .55), (x, .95, -.02), DARK, bevel=.02)
         for sx in (-.355, .355):
@@ -346,7 +254,7 @@ def relay_console():
     box(s, (1.2, .5, .4), (0, 1.14, -.08), OLIVE, bevel=.03, paint=rusty(OLIVE, .2))
     box(s, (1.1, .42, .02), (0, 1.14, .125), OLIVE_L, bevel=0)
     box(s, (.46, .28, .03), (-.27, 1.17, .14), DARK, bevel=.01)
-    box(s, (.38, .20, .012), (-.27, 1.17, .16), "2E4A3C", bevel=0)
+    box(s, (.38, .20, .012), (-.27, 1.17, .16), SCREEN, bevel=0)
     for i in range(3):
         rod(s, (.10 + i * .15, 1.24, .13), (.10 + i * .15, 1.24, .175), .045, DARK, n=10)
         box(s, (.05, .07, .02), (.10 + i * .15, 1.06, .145), (RUST, PALE, PALE)[i], bevel=0)
@@ -367,7 +275,7 @@ def relay_console():
 
 def field_radio():
     random.seed(25)
-    s = Shape()
+    s = Fine()
     tilt = (.06, 0, .05)
     for y in (-.15, .13, .41):   # a slatted crate, half sunk
         for z in (-.33, .33):
@@ -403,11 +311,11 @@ def field_radio():
 def radar_plot():
     """What is there before you build: stakes, string and a crate of parts."""
     random.seed(26)
-    s = Shape()
+    s = Fine()
     ends = [(-2, -2), (2, -2), (2, 2), (-2, 2)]
     for x, z in ends:
         rod(s, (x, -.6, z), (x + rnd(-.04, .04), 1.1, z), .045, TIMBER, .035, 6)
-        box(s, (.32, .18, .012), (x + .18, .98, z), ORANGE, (0, rnd(-.3, .3), -.05), 0)
+        box(s, (.32, .18, .012), (x + .18, .98, z), ORANGE, (0, rnd(-.3, .3), -.05), 0, kind="cloth")
     for (x0, z0), (x1, z1) in zip(ends, ends[1:] + ends[:1]):
         pipe(s, sag((x0, .62, z0), (x1, .62, z1), .06, 3), .008, PALE, 4)
     return s
@@ -415,7 +323,7 @@ def radar_plot():
 
 def radar_parts():
     random.seed(27)
-    s = Shape()
+    s = Fine()
     t = (0, .3, 0)
     at = lambda x, y, z: (x * math.cos(.3) + z * math.sin(.3), y, -x * math.sin(.3) + z * math.cos(.3))
     for y in (-.2, .06, .32, .58):
@@ -429,14 +337,14 @@ def radar_parts():
     box(s, (1.4, .05, 1.0), at(0, .45, 0), TIMBER_D, t, 0)
     for i in range(3):   # pipes and a folded dish sticking out
         rod(s, at(-.5 + i * .1, .5, -.35 + i * .08), at(.75 + i * .07, .86 + i * .05, -.3 + i * .1), .045, STEEL, n=8)
-    lathe(s, [(0, 0), (.2, .03), (.4, .12), (.42, .10), (.2, 0), (0, -.03)], at(-.2, .62, .2), (.2, 1, .3), rusty(PALE, .3), 14, 40)
+    lathe(s, [(0, 0), (.2, .03), (.4, .12), (.42, .10), (.2, 0), (0, -.03)], at(-.2, .66, .02), (.2, 1, .3), rusty(PALE, .3), 14, 40)
     box(s, (.4, .22, .3), at(.4, .6, .28), OLIVE, (0, .5, 0), .02)
     return s
 
 
 def radar_base():
     random.seed(28)
-    s = Shape()
+    s = Fine()
     box(s, (3.6, 1.7, 3.6), (0, -.6, 0), CONCRETE, bevel=.06)
     box(s, (1.9, 1.36, 1.7), (0, .98, 0), OLIVE, bevel=.05, paint=rusty(OLIVE, .2, 1.4))
     for x in (-.8, .8):
@@ -449,11 +357,11 @@ def radar_base():
     for y in (.6, 1.3):
         rod(s, (-.78, y - .06, .88), (-.78, y + .06, .88), .02, DARK, n=6)
     box(s, (.62, .5, .05), (.46, 1.18, .865), DARK, bevel=.015)
-    box(s, (.26, .20, .02), (.33, 1.24, .895), "2E4A3C", bevel=0)
+    box(s, (.26, .20, .02), (.33, 1.24, .895), SCREEN, bevel=0)
     for i in range(3):
         rod(s, (.54 + i * .09, 1.28, .89), (.54 + i * .09, 1.28, .92), .028, PALE, n=8)
         box(s, (.04, .05, .02), (.54 + i * .09, 1.12, .895), (RUST, LED, PALE)[i], bevel=0)
-    box(s, (.3, .22, .015), (.46, .72, .858), "B79B45", bevel=0)
+    box(s, (.3, .22, .015), (.46, .72, .858), YELLOW, bevel=0)
     box(s, (.03, .11, .012), (.46, .74, .868), DARK, bevel=0)
     for sx in (-1, 1):   # louvred sides
         box(s, (.03, .62, .9), (sx * .955, 1.0, 0), DARK, bevel=0)
@@ -469,7 +377,7 @@ def radar_base():
 
 def radar_mast():
     random.seed(29)
-    s = Shape()
+    s = Fine()
     rod(s, (0, 1.72, 0), (0, 5.2, 0), .22, STEEL, .16, 12, paint=rusty(STEEL, .3))
     for y, r in ((1.82, .42), (3.4, .27), (5.12, .27)):
         rod(s, (0, y - .05, 0), (0, y + .05, 0), r, DARK, n=12)
@@ -490,7 +398,8 @@ def radar_mast():
 def radar_dish():
     """Turns about its own origin, which goes on top of the mast."""
     random.seed(30)
-    s = Shape()
+    s = Fine()
+    s.mottle = .025
     rod(s, (0, 0, 0), (0, .14, 0), .36, DARK, n=14)
     rod(s, (0, .14, 0), (0, .40, 0), .28, OLIVE, .24, 14)
     for x in (-.34, .34):   # the fork that holds it
@@ -512,28 +421,30 @@ def radar_dish():
 
 def signal_ring():
     random.seed(31)
-    s = Shape()
+    s = Fine()
     for i in range(11):
         a = math.tau * i / 11
-        boulder(s, g((math.sin(a) * .98, .06, math.cos(a) * .98)), rnd(.20, .27), .75, False, 7, 2)
-    lathe(s, [(0, .05), (.5, .045), (.85, .0), (.9, -.2)], (0, 0, 0), (0, 1, 0), worn("2A2624", .4, 0), 12, 40)
+        r = rnd(.20, .27)
+        stone(s, (math.sin(a) * .98, .06, math.cos(a) * .98), (r, r * .75, r))
+    lathe(s, [(0, .05), (.5, .045), (.85, .0), (.9, -.2)], (0, 0, 0), (0, 1, 0), worn("2A2624", .4, 0), 12, 40, "stone")
     return s
 
 
 def signal_wood():
     """A crib of split logs with poles leaning over it."""
     random.seed(32)
-    s = Shape()
+    s = Fine()
     for row in range(4):
         for sd in (-1, 1):
             o, l = sd * (.44 - row * .03), .66 - row * .04
             y = .13 + row * .145
             a, b = ((-l, y, o), (l, y, o)) if row % 2 == 0 else ((o, y, -l), (o, y, l))
-            log(s, a, b, .082, 7)
+            log(s, a, b, .082, TIMBER, 7, r2=.072, cut=CUT)
     for i in range(9):
         a = math.tau * i / 9 + rnd(-.12, .12)
         lo, hi = Vector((math.sin(a) * .74, .02, math.cos(a) * .74)), Vector((-math.sin(a) * .10, rnd(1.5, 1.75), -math.cos(a) * .10))
-        log(s, lo, hi, rnd(.055, .075), 6)
+        r = rnd(.055, .075)
+        log(s, lo, hi, r, TIMBER, 6, r2=r * .88, cut=CUT)
     for i in range(14):   # kindling
         a = rnd(0, math.tau)
         c = Vector((math.sin(a) * rnd(0, .25), rnd(.1, .5), math.cos(a) * rnd(0, .25)))
@@ -542,69 +453,31 @@ def signal_wood():
     return s
 
 
-def log(s, a, b, r, n):
-    """A cut log with bark and pale ends."""
-    a, b = Vector(a), Vector(b)
-    bark, dark, cut = col(TIMBER), col(TIMBER_D), col("A58A63")
-    off = Vector((rnd(0, 50), rnd(0, 50), 0))
-    d = g(b - a).normalized()
-    rod(s, a, b, r, TIMBER, r * .88, n, paint=lambda p, nn: cut * rnd(.9, 1.05) if abs(nn.dot(d)) > .9 else mix(dark, bark, .5 + noise.noise(p * 5 + off)))
-
-
 def marker_flag():
     random.seed(33)
-    s = Shape()
+    s = Fine()
     rod(s, (0, -.5, 0), (0, 1.35, 0), .042, TIMBER, .03, 6)
     for y in (.82, 1.22):
         rod(s, (0, y - .03, 0), (0, y + .03, 0), .05, PALE, n=6)
-    c = col(ORANGE)
-    rows = []
-    for i in range(7):
-        x = i / 6
-        z = math.sin(x * 5) * .05 * (.3 + x)
-        rows.append([(.03 + x * .5, y - x * x * .07, z) for y in (1.26, .80 + .12 * x)])
-    for i, (p, q) in enumerate(zip(rows, rows[1:])):
-        k = .85 + .3 * ((i % 3) / 2)
-        s.flat([g(p[0]), g(q[0]), g(q[1]), g(p[1])], c * k, "leaf_still")
+    # The cloth: a wave down its length, small creases, and a frayed end.
+    nx, ny = 34, 26
+    x, y = (k.ravel() for k in np.meshgrid(np.linspace(0, 1, nx), np.linspace(0, 1, ny), indexing="ij"))
+    flat = np.stack([x * .5, y * .45, 0 * x], 1)
+    small = fine.layers(flat * 14, 3, 2)
+    wave = np.sin(x * 5 + .5 * y) * .05 * (.3 + x) + .006 * small * (.3 + x)
+    reach = 1 - .05 * np.clip(fine.lattice(flat * (0, 60, 1) + .5, 4), 0, 1) * (x > .97)
+    p = np.stack([.03 + x * .5 * reach, -wave, 1.26 - x * x * .07 - y * (.46 - .12 * x)], 1)
+    i, j = (k.ravel() for k in np.meshgrid(np.arange(nx - 1), np.arange(ny - 1), indexing="ij"))
+    q = i * ny + j
+    t = np.concatenate([np.stack([q, q + ny, q + ny + 1], 1), np.stack([q, q + ny + 1, q + 1], 1)])
+    hem = 1 - .18 * ((y < .06) | (y > .94) | (x > .93))
+    s.mesh(p, t, np.repeat(np.array(col(ORANGE))[None], len(p), 0), hem * (1 + .22 * np.sin(x * 5 + 1) + .12 * np.clip(small, -1, 1)), mat="leaf_still", kind="cloth")
     return s
-
-
-def loft(s, sections, colour, n=20, square=2.6):
-    """A body through rounded sections (along, middle height, half width, half height). colour(i, angle) -> hex."""
-    rings = []
-    for z, y, w, h in sections:
-        ring = []
-        for k in range(n):
-            a = math.tau * (k + .5) / n
-            c, d = math.cos(a), math.sin(a)
-            ring.append(g((math.copysign(abs(c) ** (2 / square), c) * w, y + math.copysign(abs(d) ** (2 / square), d) * h, z)))
-        rings.append(ring)
-    faces, normal = [], [[Vector() for _ in range(n)] for _ in rings]
-    for i in range(len(rings) - 1):
-        for k in range(n):
-            j = (k + 1) % n
-            q = [rings[i][k], rings[i][j], rings[i + 1][j], rings[i + 1][k]]
-            nn = (q[2] - q[0]).cross(q[3] - q[1])
-            mid = sum(q, Vector()) / 4
-            axis = g((0, (sections[i][1] + sections[i + 1][1]) / 2, (sections[i][0] + sections[i + 1][0]) / 2))
-            if nn.dot(mid - axis) < 0:
-                q, nn = q[::-1], -nn
-                faces.append((q, [(i + 1, k), (i + 1, j), (i, j), (i, k)], i, (k + 1) / n))
-            else:
-                faces.append((q, [(i, k), (i, j), (i + 1, j), (i + 1, k)], i, (k + 1) / n))
-            for a, b in faces[-1][1]:
-                normal[a][b] += nn
-    off = Vector((3, 8, 1))
-    for q, ids, i, turn in faces:
-        c = col(colour(i, turn % 1))
-        s.face([s.vert(p, normal[a][b], c * (1 + .16 * noise.noise(p * 1.7 + off)) * (.8 + .2 * min(1, max(0, p.z - .8) / .6))) for p, (a, b) in zip(q, ids)], "solid")
-    for e, ring in ((0, rings[0]), (-1, rings[-1])):
-        s.flat(ring if e else ring[::-1], col(colour(0 if e == 0 else len(sections) - 2, .75)), "solid", g((0, 0, 1 if e else -1)))
 
 
 def helicopter():
     random.seed(34)
-    s = Shape()
+    s = Fine()
     shape = [(-2.98, 1.42, .16, .13), (-2.80, 1.45, .48, .36), (-2.35, 1.58, .80, .60), (-1.75, 1.74, .99, .80), (-1.05, 1.80, 1.06, .88), (-.45, 1.80, 1.07, .89),
              (.85, 1.80, 1.07, .89), (1.45, 1.85, 1.00, .82), (2.05, 2.05, .74, .60), (2.8, 2.22, .44, .40), (5.0, 2.42, .27, .26), (6.9, 2.56, .16, .17)]
     def paint(i, t):   # t: 0 right, .25 up, .5 left, .75 down
@@ -619,7 +492,7 @@ def helicopter():
         if i == 10:
             return ORANGE
         return OLIVE if t < .56 or t > .94 else "454A38"
-    loft(s, shape, paint)
+    loft(s, shape, paint, sunk={GLASS: .012, "1B1C1E": .07})
     # Frames round the glass and the open doors.
     for sx in (-1, 1):
         for z in (-1.02, -.46, .86):
@@ -657,14 +530,14 @@ def helicopter():
 
 
 def rotor(length, wide, hub):
-    s = Shape()
+    s = Fine()
     rod(s, (0, -.06, 0), (0, .08, 0), hub, DARK, hub * .7, 10)
     for sx in (-1, 1):
         for along, across in (((1, 0, 0), (0, 0, 1)), ((0, 0, 1), (1, 0, 0))):
             d = Vector(along) * sx
             plate(s, d * hub * .5, d * length * .14, across, wide * .5, .05, STEEL)
             plate(s, d * length * .12, d * length * .93, across, wide, .028, DARK)
-            plate(s, d * length * .93, d * length, across, wide, .03, "B79B45")
+            plate(s, d * length * .93, d * length, across, wide, .03, YELLOW)
     return s
 
 
@@ -682,6 +555,11 @@ MODELS = [radio_tower, generator, relay_station, relay_console, field_radio, rad
           signal_ring, signal_wood, marker_flag, helicopter, rotor_main, rotor_tail]
 
 
+def make(build):
+    """A landmark as one object, in a list, brought to its number of triangles."""
+    return tuned(lambda: [build().build(build.__name__)], SIZES[build.__name__] * 1000)
+
+
 # --- Out -------------------------------------------------------------------
 
 def main():
@@ -693,7 +571,7 @@ def main():
     bpy.context.view_layer.active_layer_collection = bpy.context.view_layer.layer_collection.children["Landmarks"]
     made = {}
     for build in MODELS:
-        o = build().build(build.__name__)
+        o = make(build)[0]
         made[o.name] = o
         bpy.ops.object.select_all(action='DESELECT')
         o.select_set(True)
@@ -714,44 +592,6 @@ def main():
     for o in heli:
         o.matrix_world = turn @ o.matrix_world
     stage()
-
-
-def studio():
-    """Light, ground and a camera. Returns look(from, to, lens, size, file), which takes a picture."""
-    sc = bpy.context.scene
-    sc.render.engine = 'CYCLES'
-    sc.cycles.samples = 24
-    sc.cycles.use_denoising = False
-    sc.view_settings.view_transform = 'Standard'
-    w = bpy.data.worlds.new("w")
-    sc.world = w
-    w.use_nodes = True
-    w.node_tree.nodes["Background"].inputs[0].default_value = (.55, .58, .62, 1)
-    w.node_tree.nodes["Background"].inputs[1].default_value = .8
-    l = bpy.data.lights.new("sun", 'SUN')
-    l.energy, l.color, l.angle = 3.2, (1, .92, .78), .05
-    o = bpy.data.objects.new("sun", l)
-    o.rotation_euler = (math.radians(48), 0, math.radians(35))
-    bpy.context.scene.collection.objects.link(o)
-    me = bpy.data.meshes.new("ground")
-    me.from_pydata([(-60, -60, 0), (90, -60, 0), (90, 60, 0), (-60, 60, 0)], [], [(0, 1, 2, 3)])
-    gm = bpy.data.materials.new("ground")
-    gm.use_nodes = True
-    gm.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (*col("6B7040"), 1)
-    me.materials.append(gm)
-    bpy.context.scene.collection.objects.link(bpy.data.objects.new("ground", me))
-    c = bpy.data.cameras.new("c")
-    cam = bpy.data.objects.new("c", c)
-    bpy.context.scene.collection.objects.link(cam)
-    sc.camera = cam
-    def look(at, to, lens, size, name):
-        cam.location = g(at)
-        cam.rotation_euler = (g(to) - cam.location).to_track_quat('-Z', 'Y').to_euler()
-        c.lens = lens
-        sc.render.resolution_x, sc.render.resolution_y = size
-        sc.render.filepath = name
-        bpy.ops.render.render(write_still=True)
-    return look
 
 
 def stage():

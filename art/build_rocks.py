@@ -15,7 +15,7 @@ import numpy as np
 from mathutils import Vector, Matrix, noise
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import build_landmarks as L
+import pieces as L
 from build_island import Shape, col, mix, rnd, material, OUT, HERE, MOSS, LEAF, LEAF_D, LEAF_L
 import surfaces
 

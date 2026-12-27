@@ -16,7 +16,7 @@ import bpy, bmesh, math, os, sys, random
 from mathutils import Vector, Matrix, noise
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import build_landmarks as L
+import pieces as L
 from build_island import Shape, col, mix, rnd, OUT, HERE, BARK_GREY, MOSS, TAN
 import surfaces
 

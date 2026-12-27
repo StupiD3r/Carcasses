@@ -1,20 +1,21 @@
 """High-detail versions of the pieces things are put together from: boards, rods, ropes, sacks, sheets.
 
-They take the same arguments as the plain ones in build_landmarks.py, so a model keeps its layout, and wear
+They take the same arguments as the plain ones in pieces.py, so a model keeps its layout, and wear
 only ever cuts inwards, so it keeps its size and nothing pokes through what's painted on it. STEP is how far
 apart the corners are; tuned() picks it to reach a number of triangles.
 """
 import bpy, math, random
 import numpy as np
 from mathutils import Vector, Matrix, noise
-import build_landmarks as L
-from build_landmarks import g
+import pieces as L
+from pieces import g
 from build_island import Shape, col, mix, rnd, worn, material, MOSS
 from build_rocks import lattice, layers, cracks, ball, facing, Hewn, rock_paint
 
 WOOD = {"8A7252", "5F4C37", "65503A", "4A3B2C"}
 BARE = {"5B5A55", "33343A", "7A3F30"}
 SOFT = {"93805A", "7A6C4C", "9A875C", "565B43", "6B6350"}
+STONY = set()
 STEP, TOTAL, DRY = .01, 0, False
 
 # What a piece is made of goes out in the colours' fourth number, for surfaces.py to read and wipe.
@@ -26,6 +27,8 @@ class Fine(Shape):
     def __init__(self, painted="metal"):
         super().__init__()
         self.painted, self.parts, self.marks = painted, [], 0
+        self.mottle = .07            # how blotchy its colours are
+        self.simple = False          # for things made of very many thin bars: boards get far fewer corners
 
     def mark(self):
         """A number for the next piece's wear. Kept off the shared dice, so layouts don't move."""
@@ -33,20 +36,20 @@ class Fine(Shape):
         return self.marks * 101 + 7
 
     def under(self, c):
-        return "wood" if c in WOOD else "metal" if c in BARE else "cloth" if c in SOFT else self.painted
+        return "wood" if c in WOOD else "metal" if c in BARE else "cloth" if c in SOFT else "stone" if c in STONY else self.painted
 
-    def mesh(self, p, t, paint, tone=None, bare=None, mat="solid", kind="metal"):
+    def mesh(self, p, t, paint, tone=None, bare=None, mat="solid", kind="metal", n=None):
         """paint: a function of place and direction, or a colour for each corner. tone: a shade for each corner. bare: (colour, how much of it shows through) where paint is gone."""
         global TOTAL
         TOTAL += len(t)
         if DRY:
             return
-        n = facing(p, t)
+        n = facing(p, t) if n is None else n
         c = paint if isinstance(paint, np.ndarray) else np.array([paint(Vector(a), Vector(b)) for a, b in zip(p.tolist(), n.tolist())], float).reshape(-1, 3)
         if bare is not None:
             k = np.clip(bare[1], 0, 1)[:, None]
             c = c * (1 - k) + np.array(col(bare[0])) * k
-        c *= 1 + .07 * layers(p * 9, 77, 2)[:, None]
+        c *= 1 + self.mottle * layers(p * 9, 77, 2)[:, None]
         if tone is not None:
             c *= tone[:, None]
         self.parts.append((p, n, np.concatenate([np.clip(c, 0, 1), np.full((len(c), 1), (KINDS[kind] + 1) / 20)], 1), t, mat))
@@ -114,13 +117,18 @@ def carve(kind, q, seed, deep, edge):
         dent = np.clip(layers(q * 4.5, seed, 2) - .30, 0, 1)
         gone = np.clip(edge * 1.2 * (layers(q * 11, seed + 1, 2) + .15), 0, 1) + np.clip((layers(q * 8, seed + 2, 3) - .62) * 5, 0, 1)
         return deep * 1.4 * dent, 1 - .15 * dent, gone
+    if kind == "stone":
+        chip = edge * np.clip(layers(q * 5, seed, 3) + .05, 0, 1)
+        pit = np.clip(layers(q * 13, seed + 1, 2) - .38, 0, 1)
+        split = np.exp(-(cracks(q * 1.1 + .1 * layers(q * 6, seed + 2, 2)[:, None], seed + 3) / .012) ** 2) * np.clip(lattice(q * .9, seed + 4) * 3 - .3, 0, 1)
+        return deep * (.4 + 4 * chip + 1.5 * pit + 1.2 * split), 1 + .12 * chip - .5 * np.clip(pit * 2, 0, 1) - .45 * split, np.zeros(len(q))
     fold = layers(q * (9, 9, 5), seed, 3)
     return deep * (.8 + .8 * np.clip(fold, -1, 1)), 1 - .20 * np.clip(fold, -1, 1), np.zeros(len(q))
 
 
 def showing(s, c, kind, gone):
     """What's under the paint. Bare things have nothing under them."""
-    if c in WOOD or c in BARE or kind == "cloth":
+    if c in WOOD or c in BARE or kind in ("cloth", "stone"):
         return None
     return ("7A6548" if kind == "wood" else "54382B"), gone * .75
 
@@ -144,9 +152,13 @@ def slab(s, dims, frame, c, paint, bevel=0.0, kind=None, warp=None):
     along = int(dims.argmax())
     small = dims.max() < .075
     gaps = [9.0 if small else STEP * (5 if kind == "wood" and i == along else 1 if kind == "wood" else 1.9) for i in range(3)]
+    if s.simple:
+        gaps[along] = max(STEP * 12, .5)
     if flat:
         gaps = [STEP * 2.5] * 3
     ax = [lines(d, k, r) for d, k in zip(dims, gaps)]
+    if s.simple:
+        ax = [np.delete(k, [1, len(k) - 2]) for k in ax]
     pts, tris, count = [], [], 0
     for k in range(3):
         i, j = (k + 1) % 3, (k + 2) % 3
@@ -299,12 +311,16 @@ def lathe(s, prof, at, facing_, paint, n=16, smooth=40, kind="metal", warp=None)
         t = t[:, ::-1]
     tone = None
     if not DRY:
-        into, tone, _ = carve("metal" if kind == "glass" else kind, p[:, [0, 1, 2]] + seed % 13, seed, min(.006 if kind == "cloth" else .003, wide * .06), np.zeros(len(p)))
+        calm = 1 if kind != "metal" else min(1, .3 / wide)       # big smooth sheets show every dent
+        into, tone, _ = carve("metal" if kind == "glass" else kind, p[:, [0, 1, 2]] * calm + seed % 13, seed, min(.006 if kind == "cloth" else .003, wide * .06), np.zeros(len(p)))
         out = p * (1, 1, 0)
         out /= np.maximum(np.linalg.norm(out, axis=1), 1e-6)[:, None]
         p = p - out * (into * np.clip(p[:, 0] ** 2 + p[:, 1] ** 2, 0, .0009) / .0009)[:, None]
     if warp:
         p = warp(p)
+        if isinstance(p, tuple):     # it may shade them too
+            p, shade = p
+            tone = shade if tone is None else tone * shade
     m = np.array(Matrix.Translation(g(at)) @ g(facing_).to_track_quat('Z', 'Y').to_matrix().to_4x4())
     s.mesh(p @ m[:3, :3].T + m[:3, 3], t, paint, tone, kind="plain" if kind == "glass" else kind)
 
@@ -423,10 +439,102 @@ def corrugated(s, wide, long, at, c, rot=(0, 0, 0), waves=12, amp=.03, paint=Non
     top = np.concatenate([np.stack([q, q + b, q + b + 1], 1), np.stack([q, q + b + 1, q + 1], 1)])
     n = a * b
     border = np.concatenate([np.arange(a) * b, (a - 1) * b + np.arange(1, b), np.arange(a - 2, -1, -1) * b + b - 1, np.arange(b - 2, 0, -1)])
-    after = np.roll(border, -1)
-    t = np.concatenate([top, top[:, ::-1] + n, np.stack([border, border + n, after + n], 1), np.stack([border, after + n, after], 1)])
-    p = np.concatenate([p, p - (0, 0, .006)])
-    spots = np.concatenate([flat, flat])
+    # The rim has corners of its own, so it isn't lit like the sunny top.
+    e = len(border)
+    i = np.arange(e)
+    j = np.roll(i, -1)
+    t = np.concatenate([top, top[:, ::-1] + n, 2 * n + np.stack([i, i + e, j + e], 1), 2 * n + np.stack([i, j + e, j], 1)])
+    p = np.concatenate([p, p - (0, 0, .010), p[border], p[border] - (0, 0, .010)])
+    spots = np.concatenate([flat, flat, flat[border], flat[border]])
     gone = np.clip((layers(spots * 3, seed + 4, 3) - .1) * 2.5, 0, 1) * .8
     tone = 1 + .12 * p[:, 2] / amp
     s.mesh(p @ r[:3, :3].T + r[:3, 3], t, paint, tone, ("54301F", gone))
+
+
+def dish(s, r, at, facing_, c="A39C8B", n=20, ribs=0):
+    """A bowl with a rolled rim, a feed on three arms and, if big, panels in front and ribs behind."""
+    deep = r * .34
+    curve = lambda k: deep * k * k
+    ks = np.linspace(0, 1, 13)[1:]
+    prof = [(0, 0)] + [(r * k, curve(k)) for k in ks] + [(r * 1.015, deep + .012), (r * 1.03, deep + .006), (r * 1.036, deep - .02), (r * 1.03, deep - .045), (r * 1.01, deep - .052)] + [(r * k, curve(k) - .05) for k in ks[::-1]] + [(0, -.05)]
+
+    def seams(p):   # grooves between its panels
+        k = np.hypot(p[:, 0], p[:, 1]) / r
+        turn = np.arctan2(p[:, 1], p[:, 0]) / math.tau * ribs
+        far = np.abs((turn + .5) % 1 - .5) / ribs * math.tau * k * r
+        cut = np.maximum(np.exp(-(far / np.maximum(.012, k * r * .022)) ** 2) * (k > .15), np.exp(-((k - .55) * r / max(.012, STEP * 1.3)) ** 2)) * (k < .97)
+        front = p[:, 2] > curve(k) - .025
+        p[:, 2] -= .014 * cut * front
+        return p, 1 - .35 * cut * front
+    lathe(s, prof, at, facing_, L.rusty(c, .06, 1.4), n, 35, warp=seams if ribs else None)
+    q = g(facing_).to_track_quat('Z', 'Y')
+    back = lambda v: (lambda b: (b.x, b.z, -b.y))(g(at) + q @ Vector(v))   # local to the bowl -> game
+    focus = (0, 0, r * .85)
+    for k in range(3):
+        a = math.tau * k / 3 + .5
+        rod(s, back((math.cos(a) * r * .92, math.sin(a) * r * .92, curve(.92))), back(focus), .012 + r * .008, L.STEEL, n=8, caps=False)
+    rod(s, back((0, 0, r * .72)), back((0, 0, r * .95)), r * .09, L.DARK, r * .05, 12)
+    for k in range(ribs):
+        a = math.tau * k / ribs
+        c_, s_ = math.cos(a), math.sin(a)
+        for k0, k1 in ((.08, .5), (.5, .97)):
+            plate(s, back((c_ * r * k0, s_ * r * k0, curve(k0) - .13)), back((c_ * r * k1, s_ * r * k1, curve(k1) - .13)), facing_, .10, .03, L.STEEL)
+
+
+def loft(s, sections, colour, n=20, square=2.6, sunk={}):
+    """A smooth body through rounded sections (along, middle height, half width, half height).
+    colour(i, turn) says what each of its n panels between two sections is; `sunk` ones sit that far in."""
+    z, y, w, h = np.array(sections, float).T
+    seed = s.mark()
+    rows, part = [], []
+    for i, (a, b) in enumerate(zip(z, z[1:])):
+        k = max(2, round((b - a) / (STEP * 2)))
+        rows += list(np.linspace(a, b, k, endpoint=False))
+        part += [i] * k
+    rows, part = np.array(rows + [z[-1]]), np.array(part)
+    ease = [k * min(.16, .25 * (z[-1] - z[0]) / len(z)) for k in (-1, -.5, 0, .5, 1)]
+    cy, cw, ch = (sum(np.interp(rows + d, z, k) for d in ease) / len(ease) for k in (y, w, h))
+    # Rounded off at both ends.
+    grow = np.concatenate([[.002, .45, .8, .96], np.ones(len(rows)), [.96, .8, .45, .002]])
+    out = np.array([.30, .26, .16, .05])
+    rows = np.concatenate([rows[0] - out * min(cw[0], ch[0]), rows, rows[-1] + out[::-1] * min(cw[-1], ch[-1])])
+    cy, cw, ch = (np.concatenate([[k[0]] * 4, k, [k[-1]] * 4]) for k in (cy, cw, ch))
+    part = np.concatenate([[0] * 4, part, [part[-1]] * 4])
+    fine_ = max(1, round(math.tau * w.max() / n / (STEP * 2)))
+    sides = n * fine_
+    a = math.tau * (np.arange(sides) / fine_ + .5) / n
+    ring = np.stack([np.copysign(np.abs(np.cos(a)) ** (2 / square), np.cos(a)), np.copysign(np.abs(np.sin(a)) ** (2 / square), np.sin(a))], 1)
+    p = np.stack([ring[None, :, 0] * (cw * grow)[:, None], np.repeat(-rows[:, None], sides, 1), cy[:, None] + ring[None, :, 1] * (ch * grow)[:, None]], -1)
+    t = skin(len(rows), sides)
+    if DRY:
+        return s.mesh(p.reshape(-1, 3), t, None)
+    names = {}
+    patch = np.array([[names.setdefault(colour(int(i), ((k // fine_ + 1) / n) % 1), len(names)) for k in range(sides)] for i in part])
+    p = p.reshape(-1, 3)
+    if (np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]) * (p[t].mean(1) - np.stack([0 * p[t[:, 0], 0], p[t[:, 0], 1], np.repeat(cy, sides)[t[:, 0]]], 1))).sum() < 0:
+        t = t[:, ::-1]
+    n0 = facing(p, t)
+    of = np.concatenate([patch.ravel(), patch.ravel()])     # which panel each triangle belongs to
+    whole = np.zeros((len(p), len(names)), bool)
+    np.logical_or.at(whole, (t.ravel(), np.repeat(of, 3)), True)
+    inner = whole.sum(1) == 1
+    into = .004 * np.clip(layers(p * 3, seed, 3), 0, 1)
+    edge = np.zeros(len(p))
+    joint = np.isin(np.repeat(rows, sides), z[1:-1])         # seams between its plates
+    into = into + .006 * joint
+    for name, k in names.items():
+        into = into + sunk.get(name, 0) * (inner & whole[:, k])
+        edge = np.maximum(edge, (~inner & whole[:, k]) * (name in sunk))
+    p = p - n0 * into[:, None]
+    nn = facing(p, t)
+    grime = layers(p * (2.2, 2.2, 4), seed + 1, 3)
+    low = np.repeat(np.clip((ring[None, :, 1] + 1) / 2, 0, 1), len(rows), 0).ravel()
+    tone = (1 + .16 * np.clip(grime, -1, 1)) * (.72 + .28 * low) * (1 - .35 * joint) * (1 - .3 * edge)
+    chips = np.clip((layers(p * 6, seed + 2, 3) - .58) * 5, 0, 1)
+    for name, k in names.items():
+        mine = t[of == k]
+        used = np.unique(mine)
+        back = np.full(len(p), -1)
+        back[used] = np.arange(len(used))
+        bare = None if name in BARE or name in sunk else ("54382B", chips[used] * .7)
+        s.mesh(p[used], back[mine], np.repeat(np.array(col(name))[None], len(used), 0), tone[used], bare, n=nn[used])

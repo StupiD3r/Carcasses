@@ -438,6 +438,7 @@ func _lamp(root: Node3D, at: Vector3, color: Color) -> void:
 
 func _model(parent: Node3D, model: String, at := Vector3.ZERO, turn := 0.0) -> Node3D:
 	var m := Models.spawn(LANDMARKS + model + ".glb")
+	Models.light_shadow(m, LANDMARKS + model + ".glb")
 	m.position = at
 	m.rotation.y = turn
 	parent.add_child(m)
