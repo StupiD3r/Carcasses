@@ -59,7 +59,7 @@ func show_early(cam: Camera3D, ghosts: Array) -> void:
 	var add := func(node: Node3D):
 		set_piece.add_child(node)
 		node.scale = Vector3.ONE * 0.0005
-	for path in ["res://assets/structures/wall.glb", "res://assets/structures/bed.tscn", "res://assets/structures/barrel.tscn"]:
+	for path in ["res://assets/structures/wall.glb", "res://assets/structures/barrel.glb"]:
 		for m: Material in ghosts:
 			var piece := Models.spawn(path)
 			for mi in piece.find_children("*", "MeshInstance3D", true, false):

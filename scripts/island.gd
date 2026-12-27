@@ -72,6 +72,7 @@ func build() -> void:
 	await _build_terrain()
 	await _scatter()
 	await _dress_links()
+	await _scatter_litter()
 	await _grow_grass()
 	apply_graphics()
 	props.child_exiting_tree.connect(world._solid_changed)
@@ -482,6 +483,7 @@ func restock() -> void:
 	for c in all_props():
 		if c.is_in_group("loot") and c.is_empty() and randf() < 0.25:
 			Loot.fill(c.grid, "crate")
+			c.settle_lid()
 
 
 ## Free crates and barrels to search.
@@ -495,9 +497,11 @@ func _scatter_crates() -> void:
 
 func _add_crate(p: Vector3, barrel: bool) -> Node3D:
 	var c := Loot.new()
+	var look := absi(hash(p))  # by place, so a saved island looks the same again
+	c.model_path = DIR + ["crate.glb", "crate_b.glb", "ammo_box.glb"][look % 3]
 	if barrel:
 		c.title = "Barrel"
-		c.model_path = DIR + "barrel.glb"
+		c.model_path = DIR + ["barrel.glb", "barrel_b.glb"][look % 2]
 		c.model_height = 0.92
 		c.grid = Game.InvGrid.new(4, 4)
 	Loot.fill(c.grid, "crate")
@@ -550,14 +554,20 @@ func _build_camp(c: Vector3, index: int) -> void:
 		var z := c.z + cos(turn + angle) * r
 		return Vector3(x, ground_at(x, z), z)
 	_solid("campfire", c, 0.0)
-	_solid("tent", at.call(0.0, 4.6), turn + PI)
+	_solid(["tent", "tent_b"][absi(hash(c)) % 2], at.call(0.0, 4.6), turn + PI)
 	_solid("log", at.call(1.9, 2.3), turn + 1.9)
 	_solid("sandbags", at.call(PI, 6.2), turn + PI)
 	if index < 2:
 		_solid("watchtower", at.call(-1.75, 6.4), turn)
+	# Odds and ends, which are only there to look at: [model, angle, how far out, which way it faces].
+	for it in [["lantern", 0.55, 2.9, 2.2], ["camp_gear", -1.05, 2.7, 1.2], [["sign_a", "sign_b"][index % 2], PI + 0.62, 8.4, PI + 0.62]]:
+		var p: Vector3 = at.call(it[1], it[2])
+		_dressing.get_or_add(it[0], []).append(Transform3D(Basis(Vector3.UP, turn + it[3]), p))
 	for k in 4:
 		_add_crate(at.call([0.75, 1.0, 2.6, -0.65][k], [4.4, 5.3, 5.0, 4.6][k]), k == 1 or k == 2)
 
+
+var _dressing := {}  # model -> where it stands
 
 ## Scenery you can't walk through.
 func _solid(model: String, p: Vector3, turn: float) -> void:
@@ -566,6 +576,8 @@ func _solid(model: String, p: Vector3, turn: float) -> void:
 	m.position = p
 	m.rotation.y = turn
 	for mi in m.find_children("*", "MeshInstance3D", true, false):
+		if mi.name == "soft":  # ropes and pegs
+			continue
 		var body := StaticBody3D.new()
 		var col := CollisionShape3D.new()
 		var shape: ConcavePolygonShape3D = mi.mesh.create_trimesh_shape()
@@ -672,8 +684,8 @@ func build_far() -> void:
 	arrays[Mesh.ARRAY_INDEX] = index
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	for path in ResourceNode.TREES:  # one a slice: thinning the leaves takes a moment the first time
-		Models.outline(path)
+	for it in ResourceNode.TREES:  # one a slice: thinning the leaves takes a moment the first time
+		Models.outline(it[0])
 		await world.rest()
 	far_look = Node3D.new()
 	far_look.visible = not active
@@ -715,6 +727,67 @@ func _far_trees() -> void:
 			mmi.multimesh = mm
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			far_look.add_child(mmi)
+
+
+## Stumps, fallen branches, dry shrubs and loose stones, and driftwood along the shore: how many of
+## each, and between which heights.
+const LITTER := {
+	"stump_a": [14, 1.9, 12.0],
+	"stump_b": [16, 1.9, 12.0],
+	"branch": [45, 1.9, 13.0],
+	"driftwood_a": [14, 0.15, 1.1],
+	"driftwood_b": [26, 0.1, 1.2],
+	"pebbles": [45, 0.3, 14.0],
+	"shrub": [70, 1.6, 13.0],
+}
+
+
+## You can step over these and build on top of them, so they're scenery and nothing more.
+func _scatter_litter() -> void:
+	var dice := RandomNumberGenerator.new()  # its own, so everything else falls where it always did
+	dice.seed = hash([rng.seed, "wood"])
+	var taken: Array[Vector2] = []
+	for c in props.get_children():
+		taken.append(Vector2(c.position.x, c.position.z))
+	for model in LITTER:
+		var cfg: Array = LITTER[model]
+		var xforms: Array[Transform3D] = []
+		for i in int(cfg[0]) * 40:
+			if xforms.size() >= int(cfg[0]):
+				break
+			await world.rest()
+			var at := Vector2(dice.randf_range(-RADIUS, RADIUS), dice.randf_range(-RADIUS, RADIUS))
+			var turn := dice.randf() * TAU
+			var h := ground_at(at.x, at.y)
+			if h < cfg[1] or h > cfg[2] or _keep_clear(at.x, at.y) or taken.any(func(o): return o.distance_to(at) < 1.8):
+				continue
+			taken.append(at)
+			# Lying along the slope.
+			var up := Vector3(ground_at(at.x - 0.7, at.y) - ground_at(at.x + 0.7, at.y), 1.4, ground_at(at.x, at.y - 0.7) - ground_at(at.x, at.y + 0.7)).normalized()
+			var lie := Basis(Quaternion(Vector3.UP, up)) * Basis(Vector3.UP, turn)
+			xforms.append(Transform3D(lie.scaled(Vector3.ONE * dice.randf_range(0.8, 1.25)), Vector3(at.x, h - 0.03, at.y)))
+		_strew(model, xforms)
+	for model in _dressing:
+		_strew(model, _dressing[model])
+
+
+## Many of one model, drawn together. Clearing the grass clears these too.
+func _strew(model: String, xforms: Array) -> void:
+	if xforms.is_empty():
+		return
+	var src := Models.spawn(DIR + model + ".glb")
+	var mi: MeshInstance3D = src.find_children("*", "MeshInstance3D", true, false)[0]
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mi.mesh
+	src.free()
+	mm.instance_count = xforms.size()
+	for i in xforms.size():
+		mm.set_instance_transform(i, xforms[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	_ground_cover.append(mmi)
+	content.add_child(mmi)
 
 
 const DECOR := {

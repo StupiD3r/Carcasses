@@ -1,4 +1,5 @@
-"""Builds Carcasses' building pieces: log cabin parts on a 2.5 m grid.
+"""Builds the builder's mallet. The building pieces it used to make now come from build_kit.py, which
+keeps these originals as a backup: they are still made for structures.blend, but no longer exported.
 
 Run:  blender --background --factory-startup --python build_structures.py -- <glb output folder>
 Writes structures.blend next to this file, and one .glb per piece.
@@ -262,6 +263,9 @@ def mallet():
 MODELS = [(f.__name__, f) for f in (floor, legs, wall, window, doorway, door, gable, roof, stairs, pillar, palisade, spikes, chest, campfire, mallet)]
 
 
+KEPT = ["mallet"]
+
+
 def main():
     for o in list(bpy.data.objects):
         bpy.data.objects.remove(o)
@@ -272,7 +276,8 @@ def main():
         bpy.ops.object.select_all(action='DESELECT')
         o.select_set(True)
         bpy.context.view_layer.objects.active = o
-        bpy.ops.export_scene.gltf(filepath=os.path.join(bi.OUT, name + ".glb"), export_format='GLB', use_selection=True, export_yup=True, export_vertex_color='ACTIVE')
+        if name in KEPT:
+            bpy.ops.export_scene.gltf(filepath=os.path.join(bi.OUT, name + ".glb"), export_format='GLB', use_selection=True, export_yup=True, export_vertex_color='ACTIVE')
         print("BUILT %-10s %5d tris" % (name, sum(len(p.vertices) - 2 for p in o.data.polygons)))
         o.name = name
         o.location = (i % 5 * 3.6, i // 5 * 5, 0)

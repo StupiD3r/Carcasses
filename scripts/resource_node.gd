@@ -28,19 +28,28 @@ func _ready() -> void:
 const DIR := "res://assets/island/"
 
 
-const TREES := [DIR + "dead.glb", DIR + "pine_a.glb", DIR + "pine_b.glb", DIR + "oak_a.glb", DIR + "oak_b.glb", DIR + "oak_c.glb"]
+## [model, shortest, tallest] of each sort of tree.
+const OAKS := [[DIR + "oak_a.glb", 6.5, 9.5], [DIR + "oak_b.glb", 7.0, 9.5], [DIR + "oak_c.glb", 6.0, 8.5]]
+const PINES := [[DIR + "pine_a.glb", 9.0, 13.0], [DIR + "pine_b.glb", 7.5, 10.5], [DIR + "scots.glb", 10.0, 13.5]]
+const SHORE := [[DIR + "windswept.glb", 5.5, 8.0]]
+const DEAD := [[DIR + "dead.glb", 4.5, 6.8], [DIR + "dead_b.glb", 3.8, 6.0], [DIR + "dead_c.glb", 7.0, 10.0]]
+const TREES := OAKS + PINES + SHORE + DEAD
 
 
-## Which model stands at a place, and how tall. Oaks on the low ground, pines taking over uphill, and
-## the odd dead tree.
+## Which model stands at a place, and how tall. Oaks on the low ground, pines taking over uphill,
+## windblown ones by the sea, and the odd dead tree.
 static func tree_look(at: Vector3) -> Array:
 	var dice := RandomNumberGenerator.new()
 	dice.seed = hash(at)
-	if dice.randf() < 0.05:
-		return [TREES[0], dice.randf_range(4.5, 6.5)]
-	if dice.randf() < smoothstep(3.5, 9.0, at.y):
-		return [TREES[1 + dice.randi() % 2], dice.randf_range(8.0, 13.0)]
-	return [TREES[3 + dice.randi() % 3], dice.randf_range(6.5, 9.5)]
+	var sort := OAKS
+	if dice.randf() < 0.08:
+		sort = DEAD
+	elif dice.randf() < smoothstep(3.0, 8.5, at.y):
+		sort = PINES
+	elif at.y < 3.0 and dice.randf() < 0.35:
+		sort = SHORE
+	var it: Array = sort[dice.randi() % sort.size()]
+	return [it[0], dice.randf_range(it[1], it[2])]
 
 
 func _build_tree() -> void:
@@ -58,7 +67,7 @@ func _build_tree() -> void:
 
 
 func _build_rock(with_gold: bool) -> void:
-	var list: Array = ["ore_a", "ore_b"] if with_gold else ["rock_a", "rock_b", "rock_c", "rock_d"]
+	var list: Array = ["ore_a", "ore_b"] if with_gold else ["rock_a", "rock_b", "rock_c", "rock_d", "rock_e", "rock_f"]
 	var m := Models.spawn(DIR + list[look.randi() % list.size()] + ".glb")
 	var raw := Models.aabb(m)
 	var target_w := look.randf_range(1.8, 2.8)

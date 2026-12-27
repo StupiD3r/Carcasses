@@ -167,6 +167,7 @@ static func apply_tile(main, tile, d: Dictionary) -> void:
 		var state: Dictionary = d["props"][uid]
 		if state.has("grid") and "grid" in c:
 			c.grid = _open_grid(state["grid"])
+			c.settle_lid()
 		if state.has("regrow") and state["regrow"] > 0.0:
 			c.pick(state["regrow"])
 	_place_infected(main, d["infected"])

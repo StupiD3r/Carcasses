@@ -2,15 +2,15 @@ extends Node3D
 ## The way off the island: three jobs in three far corners of the map, then holding out at home until
 ## the helicopter comes. The places are picked anew each run and kept in the save.
 
-const Kit = preload("res://scripts/kit.gd")
 const Prop = preload("res://scripts/mission_prop.gd")
 const Flame = preload("res://scripts/flame.gd")
 const DIR := "res://assets/island/"
+const LANDMARKS := "res://assets/landmarks/"
 
 ## `stages` are done in turn: `cost` is what it takes, `hold` how many seconds to keep the infected off.
 ## `clear` is how much room the place needs.
 const STEPS := [
-	{"name": "Activate the radio tower", "clear": 7.0, "reward": "suppressor", "stages": [
+	{"name": "Activate the radio tower", "clear": 9.0, "reward": "suppressor", "stages": [
 		{"goal": "Repair the generator", "use": "Repair the generator", "cost": {"scrap": 6, "wood": 6}},
 		{"goal": "Start the generator", "use": "Start the generator", "hold": 45.0, "during": "Defend the tower while it powers up"}],
 		"done": "The tower is live, but nobody can hear it yet."},
@@ -33,13 +33,6 @@ const RING: Array[Vector2i] = [Vector2i(0, -1), Vector2i(1, -1), Vector2i(1, 0),
 const HOLD_RANGE := 30.0     # stay this close while holding out
 const FLY_IN := 14.0         # seconds the helicopter takes to land
 
-const IRON := Color("5B5A55")
-const DARK := Color("33343A")
-const RUST := Color("7A3F30")
-const PALE := Color("A39C8B")
-const OLIVE := Color("4F553F")
-const CONCRETE := Color("77746B")
-const TIMBER := Color("65503A")
 const LIVE := Color(0.45, 1.0, 0.55)
 
 var main
@@ -57,6 +50,7 @@ var roots: Array[Node3D] = []
 var props := {}              # name -> Prop
 var lamps: Array[Array] = [] # [light, bulb] that blink once a site is working
 var radar_parts: Array[Node3D] = []
+var radar_crate: Node3D      # the parts, until they are used
 var radar_solid: Array[CollisionShape3D] = []
 var spinner: Node3D          # the radar's head
 var fire: Node3D
@@ -85,6 +79,8 @@ func begin(saved := {}) -> void:
 		root.rotation.y = turns[i]
 		add_child(root)
 		roots.append(root)
+	for m in ["signal_ring", "signal_wood", "marker_flag", "helicopter", "rotor_main", "rotor_tail"]:
+		Models.ready_model(LANDMARKS + m + ".glb")  # loaded now, so nothing stutters at the end
 	_build_tower(roots[0])
 	_build_relay(roots[1])
 	_build_radar(roots[2])
@@ -361,6 +357,7 @@ func _fly(k: float) -> void:
 func _refresh() -> void:
 	for k in radar_parts.size():
 		radar_parts[k].visible = step > 2 or (step == 2 and stage > k)
+	radar_crate.visible = not radar_parts[0].visible
 	for c in radar_solid:
 		c.disabled = not radar_parts[0].visible
 	if hum:
@@ -439,57 +436,42 @@ func _lamp(root: Node3D, at: Vector3, color: Color) -> void:
 	lamps.append([light, bulb])
 
 
-## Four legs drawing in to a point, laced with braces.
-func _lattice(kit: Kit, high: float, wide: float, top: float, bays: int, thick: float) -> void:
-	var corner := func(i: int, y: float) -> Vector3:
-		var w := lerpf(wide, top, y / high)
-		return Vector3(w * [1, 1, -1, -1][i % 4], y, w * [1, -1, -1, 1][i % 4])
-	for b in bays:
-		var y0 := high * b / bays
-		var y1 := high * (b + 1) / bays
-		var paint := RUST if b % 2 == 0 else PALE
-		for i in 4:
-			kit.rod(corner.call(i, y0), corner.call(i, y1), thick, paint)
-			kit.rod(corner.call(i, y1), corner.call(i + 1, y1), thick * 0.55, paint, -1.0, 4)
-			kit.rod(corner.call(i, y0), corner.call(i + 1, y1), thick * 0.45, paint, -1.0, 4)
-			kit.rod(corner.call(i + 1, y0), corner.call(i, y1), thick * 0.45, paint, -1.0, 4)
+func _model(parent: Node3D, model: String, at := Vector3.ZERO, turn := 0.0) -> Node3D:
+	var m := Models.spawn(LANDMARKS + model + ".glb")
+	m.position = at
+	m.rotation.y = turn
+	parent.add_child(m)
+	return m
+
+
+## A box you can't walk through.
+func _solid(body: StaticBody3D, size: Vector3, at: Vector3, turn := Vector3.ZERO) -> CollisionShape3D:
+	var col := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	col.shape = shape
+	col.position = at
+	col.rotation = turn
+	body.add_child(col)
+	return col
 
 
 func _build_tower(root: Node3D) -> void:
-	var kit := Kit.new()
-	_lattice(kit, 24.0, 1.7, 0.32, 9, 0.085)
-	for x in [-1.7, 1.7]:
-		for z in [-1.7, 1.7]:
-			kit.box(Vector3(0.8, 2.4, 0.8), Vector3(x, -0.95, z), CONCRETE, Vector3.ZERO, true)
-	kit.rod(Vector3(0, 24, 0), Vector3(0, 29, 0), 0.06, PALE, 0.025)
-	for y in [25.2, 26.4, 27.6]:
-		kit.rod(Vector3(-0.8, y, 0), Vector3(0.8, y, 0), 0.025, PALE, -1.0, 4)
-	for i in 3:
-		var a := i * TAU / 3.0 + 0.4
-		kit.dish(0.7, Transform3D(Basis(Vector3.UP, a), Vector3(sin(a), 0, cos(a)) * 0.75 + Vector3(0, 19.0 - i * 1.3, 0)), PALE)
-	# Something to walk into where the legs are.
 	var body := _body(root)
-	for x in [-1.55, 1.55]:
-		for z in [-1.55, 1.55]:
-			kit.box(Vector3(0.22, 2.6, 0.22), Vector3(x, 1.2, z), RUST, Vector3.ZERO, true)
-	kit.finish(body)
+	_model(body, "radio_tower")
+	for x: float in [-1.0, 1.0]:
+		for z: float in [-1.0, 1.0]:
+			_solid(body, Vector3(0.8, 2.4, 0.8), Vector3(x * 1.7, -0.95, z * 1.7))
+			_solid(body, Vector3(0.22, 2.6, 0.22), Vector3(x * 1.55, 1.2, z * 1.55))
+			_solid(body, Vector3(0.6, 1.7, 0.6), Vector3(x * 5.55, -0.62, z * 5.55), Vector3(0, PI / 4, 0))
 	_lamp(root, Vector3(0, 29.1, 0), Color(1, 0.15, 0.08))
 
 	var gen := _prop(root, "gen", 0, Vector3(3.6, 0, 2.6), 0.5)
-	kit = Kit.new()
-	kit.box(Vector3(2.2, 1.6, 1.3), Vector3(0, -0.65, 0), CONCRETE, Vector3.ZERO, true)
-	kit.box(Vector3(1.8, 0.95, 0.95), Vector3(0, 0.66, 0), OLIVE, Vector3.ZERO, true)
-	kit.box(Vector3(1.9, 0.07, 1.05), Vector3(0, 1.16, 0), DARK)
-	for i in 5:
-		kit.box(Vector3(0.05, 0.5, 0.02), Vector3(-0.72 + i * 0.13, 0.7, 0.48), DARK)
-	kit.box(Vector3(0.55, 0.42, 0.05), Vector3(0.5, 0.78, 0.48), IRON)
-	kit.box(Vector3(0.12, 0.06, 0.03), Vector3(0.38, 0.88, 0.515), RUST)
-	kit.box(Vector3(0.12, 0.06, 0.03), Vector3(0.60, 0.88, 0.515), PALE)
-	kit.rod(Vector3(-0.6, 1.15, -0.2), Vector3(-0.6, 1.75, -0.2), 0.06, DARK, -1.0, 8)
-	kit.rod(Vector3(0.95, 0.5, 0), Vector3(1.5, 0.06, -0.8), 0.035, DARK)
-	kit.finish(gen)
+	_model(gen, "generator")
+	_solid(gen, Vector3(2.2, 1.6, 1.3), Vector3(0, -0.65, 0))
+	_solid(gen, Vector3(1.8, 0.95, 0.95), Vector3(0, 0.66, 0))
 	hum = _noise_maker(gen, 24, 0.75, -6.0, 22.0)
-	_set_down(root, "sandbags", Vector3(4.6, _dip(root, 4.6, 5.4), 5.4), 0.3, 0.75)
+	_set_down(root, "sandbags", Vector3(2.2, _dip(root, 2.2, 5.8), 5.8), 0.1, 0.75)
 
 
 ## How far the ground drops away at a place in a site.
@@ -499,35 +481,23 @@ func _dip(root: Node3D, x: float, z: float) -> float:
 
 
 func _build_relay(root: Node3D) -> void:
-	var kit := Kit.new()
-	kit.box(Vector3(5.0, 1.8, 3.6), Vector3(0, -0.8, 0), CONCRETE, Vector3.ZERO, true)
+	var body := _body(root)
+	_model(body, "relay_station")
+	_solid(body, Vector3(5.0, 1.8, 3.6), Vector3(0, -0.8, 0))
 	for x in [-2.2, 2.2]:
-		kit.box(Vector3(0.14, 2.6, 0.14), Vector3(x, 1.4, -1.5), TIMBER, Vector3.ZERO, true)
-		kit.box(Vector3(0.14, 2.95, 0.14), Vector3(x, 1.55, 1.5), TIMBER, Vector3.ZERO, true)
-	kit.box(Vector3(5.2, 0.07, 3.9), Vector3(0, 2.92, 0), RUST, Vector3(-0.115, 0, 0), true)
-	for i in 13:
-		kit.box(Vector3(0.05, 0.05, 3.9), Vector3(-2.4 + i * 0.4, 2.97, 0), RUST, Vector3(-0.115, 0, 0))
-	kit.box(Vector3(4.4, 2.4, 0.06), Vector3(0, 1.3, -1.5), IRON, Vector3.ZERO, true)
-	kit.rod(Vector3(1.7, 2.9, -1.0), Vector3(1.7, 6.2, -1.0), 0.06, PALE, 0.04)
-	kit.dish(1.0, Transform3D(Basis.from_euler(Vector3(-0.6, 0.5, 0)), Vector3(1.75, 4.6, -0.8)), PALE)
-	kit.rod(Vector3(-1.8, 2.8, -1.0), Vector3(-1.8, 7.6, -1.0), 0.035, PALE, 0.012)
-	kit.finish(_body(root))
-	_lamp(root, Vector3(1.7, 6.3, -1.0), LIVE)
+		_solid(body, Vector3(0.14, 2.6, 0.14), Vector3(x, 1.4, -1.5))
+		_solid(body, Vector3(0.14, 2.95, 0.14), Vector3(x, 1.55, 1.5))
+	_solid(body, Vector3(5.2, 0.07, 3.9), Vector3(0, 2.95, 0), Vector3(-0.115, 0, 0))
+	_solid(body, Vector3(4.4, 2.4, 0.06), Vector3(0, 1.3, -1.5))
+	_solid(body, Vector3(0.3, 0.7, 2.7), Vector3(-2.42, 0.42, 0))  # sandbags
+	_lamp(root, Vector3(1.7, 6.4, -1.85), LIVE)
 
 	var desk := _prop(root, "relay", 1, Vector3(0, 0.1, -1.0))
-	kit = Kit.new()
+	_model(desk, "relay_console")
 	for x in [-1.25, 1.25]:
-		kit.box(Vector3(0.75, 1.9, 0.6), Vector3(x, 0.95, 0), DARK, Vector3.ZERO, true)
-		for i in 5:
-			kit.box(Vector3(0.65, 0.28, 0.04), Vector3(x, 0.3 + i * 0.34, 0.31), IRON)
-			for k in 3:
-				kit.box(Vector3(0.05, 0.05, 0.03), Vector3(x - 0.2 + k * 0.13, 0.33 + i * 0.34, 0.34), [LIVE.darkened(0.45), RUST, PALE][(i + k) % 3])
-	kit.box(Vector3(1.7, 0.08, 0.75), Vector3(0, 0.85, 0.05), TIMBER, Vector3.ZERO, true)
-	kit.box(Vector3(1.2, 0.5, 0.4), Vector3(0, 1.14, -0.08), OLIVE, Vector3.ZERO, true)
-	kit.box(Vector3(0.5, 0.3, 0.03), Vector3(-0.25, 1.17, 0.13), Color("22302A"))
-	for i in 3:
-		kit.rod(Vector3(0.18 + i * 0.13, 1.1, 0.12), Vector3(0.18 + i * 0.13, 1.1, 0.17), 0.04, PALE, -1.0, 10)
-	kit.finish(desk)
+		_solid(desk, Vector3(0.75, 1.9, 0.6), Vector3(x, 0.95, 0))
+	_solid(desk, Vector3(1.7, 0.08, 0.75), Vector3(0, 0.85, 0.05))
+	_solid(desk, Vector3(1.2, 0.5, 0.4), Vector3(0, 1.14, -0.08))
 	for k in 3:
 		_build_radio(root, k)
 
@@ -542,92 +512,34 @@ func _build_radio(root: Node3D, k: int) -> void:
 		if at.y + root.position.y > 1.2:
 			break
 	var p := _prop(root, "radio%d" % k, k, at, k * 2.1)
-	var kit := Kit.new()
-	kit.box(Vector3(1.0, 0.9, 0.7), Vector3(0, 0.1, 0), TIMBER, Vector3(0.06, 0, 0.05), true)
-	kit.box(Vector3(0.72, 0.44, 0.42), Vector3(0, 0.77, 0), OLIVE, Vector3(0.0, 0.2, 0.05), true)
-	kit.box(Vector3(0.6, 0.32, 0.02), Vector3(0.045, 0.77, 0.215), DARK, Vector3(0, 0.2, 0.05))
-	for i in 3:
-		kit.rod(Vector3(-0.1 + i * 0.15, 0.72, 0.2), Vector3(-0.09 + i * 0.15, 0.72, 0.26), 0.035, PALE, -1.0, 8)
-	kit.rod(Vector3(-0.28, 0.98, 0), Vector3(-0.5, 2.3, -0.1), 0.014, PALE, 0.006, 5)
-	kit.finish(p)
+	_model(p, "field_radio")
+	_solid(p, Vector3(1.0, 0.9, 0.7), Vector3(0, 0.1, 0), Vector3(0.06, 0, 0.05))
+	_solid(p, Vector3(0.72, 0.44, 0.42), Vector3(0, 0.77, 0), Vector3(0, 0.2, 0.05))
 
 
 func _build_radar(root: Node3D) -> void:
-	# Marked out from the start; the rest appears as you build it.
+	# Marked out from the start, with a crate of parts; the rest appears as you build it.
 	var plot := _prop(root, "radar", 2, Vector3.ZERO)
-	var kit := Kit.new()
-	for x in [-2.0, 2.0]:
-		for z in [-2.0, 2.0]:
-			kit.rod(Vector3(x, -0.6, z), Vector3(x, 1.1, z), 0.045, TIMBER)
-			kit.box(Vector3(0.3, 0.18, 0.02), Vector3(x + 0.17, 0.98, z), RUST)
-	kit.box(Vector3(1.5, 1.2, 1.1), Vector3(0, 0.2, 0), TIMBER, Vector3(0, 0.3, 0), true)  # a crate of parts, until it's used
-	kit.box(Vector3(1.56, 0.1, 1.16), Vector3(0, 0.55, 0), IRON, Vector3(0, 0.3, 0))
-	kit.finish(plot)
-	for b in [[Vector3(3.6, 1.7, 3.6), Vector3(0, -0.6, 0)], [Vector3(1.9, 1.5, 1.7), Vector3(0, 0.95, 0)]]:
-		var col := CollisionShape3D.new()
-		var shape := BoxShape3D.new()
-		shape.size = b[0]
-		col.shape = shape
-		col.position = b[1]
-		plot.add_child(col)
-		radar_solid.append(col)
-
-	kit = Kit.new()
-	kit.box(Vector3(3.6, 1.7, 3.6), Vector3(0, -0.6, 0), CONCRETE)
-	kit.box(Vector3(1.9, 1.5, 1.7), Vector3(0, 0.95, 0), OLIVE)
-	kit.box(Vector3(0.7, 0.6, 0.05), Vector3(0.3, 1.1, 0.87), DARK)
-	kit.box(Vector3(2.0, 0.08, 1.8), Vector3(0, 1.73, 0), DARK)
-	radar_parts.append(kit.finish(root))
-	kit = Kit.new()
-	kit.rod(Vector3(0, 1.7, 0), Vector3(0, 5.2, 0), 0.24, IRON, 0.17, 10)
-	for i in 4:
-		var a := i * TAU / 4.0 + 0.78
-		kit.rod(Vector3(sin(a) * 1.0, 1.7, cos(a) * 0.9), Vector3(0, 4.0, 0), 0.05, IRON)
-	radar_parts.append(kit.finish(root))
-	spinner = Node3D.new()
-	spinner.position.y = 5.25
-	root.add_child(spinner)
-	kit = Kit.new()
-	kit.rod(Vector3(0, 0, 0), Vector3(0, 0.35, 0), 0.32, DARK, -1.0, 12)
-	kit.dish(2.1, Transform3D(Basis.from_euler(Vector3(-0.18, 0, 0)), Vector3(0, 1.5, 0.1)), PALE)
-	kit.rod(Vector3(0, 0.3, 0), Vector3(0, 1.5, 0.05), 0.1, IRON)
-	kit.box(Vector3(0.5, 0.5, 0.9), Vector3(0, 0.75, -0.55), OLIVE)
-	kit.rod(Vector3(0, 0.6, 0.5), Vector3(0, 1.75, 1.75), 0.035, IRON)
-	kit.box(Vector3(0.22, 0.22, 0.3), Vector3(0, 1.8, 1.75), DARK)
-	kit.finish(spinner)
-	radar_parts.append(spinner)
+	_model(plot, "radar_plot")
+	radar_crate = _model(plot, "radar_parts")
+	_solid(plot, Vector3(1.5, 1.2, 1.1), Vector3(0, 0.2, 0), Vector3(0, 0.3, 0))
+	radar_solid = [
+		_solid(plot, Vector3(3.6, 1.7, 3.6), Vector3(0, -0.6, 0)),
+		_solid(plot, Vector3(1.9, 1.5, 1.7), Vector3(0, 0.95, 0))]
+	radar_parts = [_model(root, "radar_base"), _model(root, "radar_mast"), _model(root, "radar_dish", Vector3(0, 5.25, 0))]
+	spinner = radar_parts[2]
 	_lamp(root, Vector3(1.6, 1.4, 1.6), LIVE)
 
 
 func _build_landing(root: Node3D) -> void:
 	root.position.y = main.island.ground_at(root.position.x, root.position.z)
-	var kit := Kit.new()
 	for i in 8:
 		var a := i * TAU / 8.0
-		var at := Vector3(sin(a) * 8.0, _dip(root, sin(a) * 8.0, cos(a) * 8.0), cos(a) * 8.0)
-		kit.rod(at - Vector3(0, 0.4, 0), at + Vector3(0, 1.2, 0), 0.05, TIMBER)
-		kit.box(Vector3(0.42, 0.24, 0.02), at + Vector3(0.22, 1.05, 0), Color("B4562F"))
-	kit.finish(_body(root))
+		_model(root, "marker_flag", Vector3(sin(a) * 8.0, _dip(root, sin(a) * 8.0, cos(a) * 8.0), cos(a) * 8.0), i * 0.35)
 	fire = _prop(root, "fire", 3, Vector3(6.2, _dip(root, 6.2, 0), 0))
-	kit = Kit.new()
-	for i in 10:
-		var a := i * TAU / 10.0
-		kit.box(Vector3(0.34, 0.34, 0.3), Vector3(sin(a) * 0.95, 0.06, cos(a) * 0.95), CONCRETE, Vector3(0.2 * i, a, 0.1 * i))
-	kit.finish(fire)
-	var reach := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3(1.8, 1.4, 1.8)
-	reach.shape = box
-	reach.position.y = 0.5
-	fire.add_child(reach)
-	var wood := Node3D.new()
-	wood.name = "wood"
-	fire.add_child(wood)
-	kit = Kit.new()
-	for i in 8:
-		var a := i * TAU / 8.0
-		kit.rod(Vector3(sin(a) * 0.7, 0, cos(a) * 0.7), Vector3(-sin(a) * 0.1, 1.5, -cos(a) * 0.1), 0.075, TIMBER, 0.06)
-	kit.finish(wood)
+	_model(fire, "signal_ring")
+	_solid(fire, Vector3(1.8, 1.4, 1.8), Vector3(0, 0.5, 0))
+	_model(fire, "signal_wood").name = "wood"
 	var flame := Flame.new()
 	flame.name = "flame"
 	flame.position.y = 0.5
@@ -639,34 +551,12 @@ func _build_heli() -> void:
 	heli = Node3D.new()
 	roots[3].add_child(heli)
 	var body := _prop(heli, "heli", 3, Vector3.ZERO)
-	var kit := Kit.new()
-	kit.ball(1.15, Vector3(0, 1.75, -1.5), Color("22302E"), Vector3(1.0, 0.92, 1.25))   # the windows
-	kit.box(Vector3(2.1, 1.75, 3.4), Vector3(0, 1.75, 0.2), OLIVE, Vector3.ZERO, true)
-	kit.ball(1.17, Vector3(0, 1.42, -1.45), OLIVE, Vector3(0.9, 0.62, 1.3))              # the nose under them
-	kit.box(Vector3(1.4, 0.7, 1.6), Vector3(0, 1.45, -1.7), OLIVE, Vector3.ZERO, true)
-	kit.box(Vector3(1.3, 0.55, 2.4), Vector3(0, 2.85, 0.4), DARK)
-	kit.box(Vector3(2.14, 1.25, 1.3), Vector3(0, 1.75, 0.2), DARK)                      # open doors
-	kit.box(Vector3(2.16, 0.12, 3.0), Vector3(0, 2.52, 0.2), PALE)
-	kit.rod(Vector3(0, 2.1, 1.7), Vector3(0, 2.5, 7.0), 0.55, OLIVE, 0.17, 10)
-	kit.box(Vector3(0.12, 1.7, 0.8), Vector3(0, 3.1, 7.0), OLIVE, Vector3(0.35, 0, 0))
-	kit.box(Vector3(2.2, 0.08, 0.55), Vector3(0, 2.5, 6.3), OLIVE)
-	for x in [-1.15, 1.15]:
-		kit.rod(Vector3(x, 0.08, -2.3), Vector3(x, 0.08, 2.0), 0.06, DARK)
-		for z in [-1.2, 1.1]:
-			kit.rod(Vector3(x, 0.08, z), Vector3(x * 0.75, 1.0, z), 0.05, DARK)
-	kit.rod(Vector3(0, 3.1, 0.2), Vector3(0, 3.6, 0.2), 0.1, IRON, -1.0, 8)
-	kit.finish(body)
-	rotors.clear()
-	for r in [[Vector3(0, 3.6, 0.2), Vector3.ZERO, 5.2, 0.26], [Vector3(0.18, 3.1, 7.1), Vector3(0, 0, PI / 2), 0.95, 0.12]]:
-		var hub := Node3D.new()
-		hub.position = r[0]
-		hub.rotation = r[1]
-		heli.add_child(hub)
-		kit = Kit.new()
-		for i in 2:
-			kit.box(Vector3(r[2] * 2.0, 0.04, r[3]), Vector3.ZERO, DARK, Vector3(0, i * PI / 2, 0))
-		kit.finish(hub)
-		rotors.append(hub)
+	_model(body, "helicopter")
+	_solid(body, Vector3(2.1, 1.75, 3.4), Vector3(0, 1.8, 0.2))
+	_solid(body, Vector3(1.4, 0.9, 1.6), Vector3(0, 1.6, -1.7))
+	var tail := _model(heli, "rotor_tail", Vector3(0.18, 3.1, 7.1))
+	tail.rotation.z = PI / 2
+	rotors = [_model(heli, "rotor_main", Vector3(0, 3.6, 0.2)), tail]
 	blades = _noise_maker(heli, 11, 0.35, 8.0, 90.0)
 	blades.playing = true
 	_fly(0.0)

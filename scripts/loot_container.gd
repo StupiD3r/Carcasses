@@ -9,6 +9,7 @@ var grid := Grid.new(6, 5)
 var is_bag := false
 var model_path := "res://assets/island/crate.glb"
 var model_height := 0.72
+var lid: Node3D              # crates have one; drums and bags don't
 
 
 func _ready() -> void:
@@ -17,6 +18,7 @@ func _ready() -> void:
 	collision_mask = 0
 	var model := Models.spawn_sized(model_path, model_height)
 	add_child(model)
+	lid = model.find_child("lid", true, false)
 	var box := Models.aabb(model)
 	var col := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
@@ -42,11 +44,26 @@ func get_prompt() -> String:
 
 
 func interact(_player: Node) -> void:
+	_swing_lid(true)
 	Game.open_loot.emit(self)
+
+
+## An emptied crate is left open, so you can tell from afar.
+func settle_lid() -> void:
+	if lid:
+		lid.rotation.x = LID_OPEN if is_empty() else 0.0
+
+
+const LID_OPEN := -1.85
+
+func _swing_lid(open: bool) -> void:
+	if lid:
+		create_tween().tween_property(lid, "rotation:x", LID_OPEN if open else 0.0, 0.35).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_BACK if open else Tween.TRANS_BOUNCE)
 
 
 ## Called when the inventory screen closes.
 func on_closed() -> void:
+	_swing_lid(is_empty())
 	if is_bag and is_empty():
 		queue_free()
 

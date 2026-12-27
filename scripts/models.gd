@@ -15,7 +15,7 @@ func ready_model(path: String) -> void:
 func spawn(path: String) -> Node3D:
 	ready_model(path)
 	var node: Node3D = _scenes[path].instantiate()
-	if path.contains("/characters/") or path.contains("/enemies/") or path.contains("/items/") or path.contains("/structures/") or path.contains("/island/"):
+	if path.contains("/characters/") or path.contains("/enemies/") or path.contains("/items/") or path.contains("/structures/") or path.contains("/island/") or path.contains("/landmarks/"):
 		_use_vertex_colors(node)
 	var ap := anim_player(node)
 	if ap:

@@ -101,7 +101,7 @@ static func all_models() -> Array:
 
 
 static func model_path(kind: String) -> String:
-	return DIR + kind + (".tscn" if kind in SURVIVAL_ORDER else ".glb")
+	return DIR + kind + ".glb"
 
 
 func _ready() -> void:

@@ -603,6 +603,11 @@ def totem():
     return [s.build("body")]
 
 
+# The game uses newer ones of these, from build_trees.py, build_props.py and build_rocks.py. Still built here as the
+# originals, but not exported.
+MOVED = ["oak_a", "oak_b", "oak_c", "pine_a", "pine_b", "dead", "log", "crate", "barrel", "case", "sack",
+    "watchtower", "tent", "sandbags", "campfire", "totem", "rock_a", "rock_b", "rock_c", "rock_d", "ore_a", "ore_b", "bush", "mushrooms"]
+
 MODELS = [
     ("oak_a", lambda: [oak(1)]), ("oak_b", lambda: [oak(2, 8.6, 2.9, 11, .92)]), ("oak_c", lambda: [oak(5, 7.0, 2.3, 8, 1.1)]),
     ("pine_a", lambda: [pine(3)]), ("pine_b", lambda: [pine(4, 9.0, 2.2, 14, 1.12)]), ("dead", lambda: [dead_tree(6)]),
@@ -626,7 +631,8 @@ def main():
         for o in obs:
             o.select_set(True)
         bpy.context.view_layer.objects.active = obs[0]
-        bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, name + ".glb"), export_format='GLB', use_selection=True, export_yup=True, export_vertex_color='ACTIVE')
+        if name not in MOVED:
+            bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, name + ".glb"), export_format='GLB', use_selection=True, export_yup=True, export_vertex_color='ACTIVE')
         tris = sum(len(p.vertices) - 2 for o in obs for p in o.data.polygons)
         print("BUILT %-14s %5d tris" % (name, tris))
         big = name.split("_")[0] in ("oak", "pine", "dead", "watchtower")

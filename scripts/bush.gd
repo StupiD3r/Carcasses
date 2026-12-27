@@ -14,21 +14,7 @@ func _ready() -> void:
 	set_process(false)
 	var leaves := Models.spawn_sized("res://assets/island/bush.glb", 1.15)
 	add_child(leaves)
-
-	berries = Node3D.new()
-	add_child(berries)
-	for i in 16:
-		var b := MeshInstance3D.new()
-		var bm := SphereMesh.new()
-		bm.radius = 0.055
-		bm.height = 0.11
-		bm.radial_segments = 6
-		bm.rings = 3
-		b.mesh = bm
-		b.material_override = Game.mat(Color(0.62, 0.1, 0.12))
-		var dir := Vector3(randf_range(-1, 1), randf_range(0.0, 1), randf_range(-1, 1)).normalized()
-		b.position = Vector3(dir.x * 0.74, 0.35 + dir.y * 0.66, dir.z * 0.74)
-		berries.add_child(b)
+	berries = leaves.find_child("berries", true, false)
 
 	var col := CollisionShape3D.new()
 	var shape := SphereShape3D.new()
