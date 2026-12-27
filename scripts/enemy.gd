@@ -273,8 +273,17 @@ func _clip(name: String) -> String:
 	return name
 
 
+## Metres a second the feet cover in the clips that come with the models: [walk, sprint].
+const STRIDES := {
+	"bomber": [2.15, 5.75], "boss": [1.16, 3.65], "brute": [1.08, 5.17], "colossus": [1.08, 4.06],
+	"knight": [1.09, 5.21], "spitter": [1.72, 5.21], "vampire": [2.32, 6.26],
+}
+
+
 ## How fast to play a clip for its feet to keep up with the ground.
 func _pace_of(name: String, usual: float) -> float:
+	if STRIDES.has(type) and styles == 0:
+		return STRIDES[type][1 if name == "sprint" else 0]
 	return Motion.paces.get("%s/%s" % [type, _clip(name).trim_prefix("m/")], usual)
 
 

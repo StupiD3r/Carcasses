@@ -17,12 +17,65 @@ func spawn(path: String) -> Node3D:
 	var node: Node3D = _scenes[path].instantiate()
 	if path.contains("/characters/") or path.contains("/enemies/") or path.contains("/items/") or path.contains("/structures/") or path.contains("/island/") or path.contains("/landmarks/"):
 		_use_vertex_colors(node)
+	_use_surfaces(node, HELD if path.contains("/guns/") or path.contains("/items/") else 1.0)
 	var ap := anim_player(node)
 	if ap:
 		for n in LOOPING:
 			if ap.has_animation(n):
 				ap.get_animation(n).loop_mode = Animation.LOOP_LINEAR
 	return node
+
+
+const HELD := 2.2  # how much finer the grain is on things you hold
+
+var _surfaces: TextureLayered
+var _made_of := {}
+
+## The eight surfaces: bark, wood, stone, metal, cloth, skin, leather and ground.
+func surfaces() -> TextureLayered:
+	if _surfaces == null:
+		_surfaces = load("res://assets/textures/surfaces.png")
+	return _surfaces
+
+
+## Swap plain materials for ones with grain and weave, on every surface that says what it's made of.
+func _use_surfaces(node: Node, fine: float) -> void:
+	for mi in node.find_children("*", "MeshInstance3D", true, false):
+		for i in mi.mesh.get_surface_count():
+			var m = mi.mesh.surface_get_material(i)
+			if m is BaseMaterial3D and mi.mesh is ArrayMesh and mi.mesh.surface_get_format(i) & Mesh.ARRAY_FORMAT_CUSTOM0:
+				mi.mesh.surface_set_material(i, _made(m, fine))
+
+
+func _made(from: BaseMaterial3D, fine: float) -> ShaderMaterial:
+	var glow := Vector3.ZERO
+	if from.emission_enabled:
+		glow = _linear(from.emission) * from.emission_energy_multiplier
+	var key := [from.resource_name, from.albedo_color, from.roughness, from.metallic, glow, fine]
+	if not _made_of.has(key):
+		var m := ShaderMaterial.new()
+		m.resource_name = from.resource_name
+		m.shader = load("res://shaders/surface.gdshader")
+		m.set_shader_parameter("surfaces", surfaces())
+		m.set_shader_parameter("roughness", from.roughness)
+		m.set_shader_parameter("metallic", from.metallic)
+		m.set_shader_parameter("glow", glow)
+		m.set_shader_parameter("fine", fine)
+		tint(m, from.albedo_color)
+		_made_of[key] = m
+	return _made_of[key]
+
+
+func tint(m: Material, color: Color) -> void:
+	if m is ShaderMaterial:
+		m.set_shader_parameter("tint", _linear(color))
+	else:
+		m.albedo_color = color
+
+
+func _linear(c: Color) -> Vector3:
+	c = c.srgb_to_linear()
+	return Vector3(c.r, c.g, c.b)
 
 
 var _leaf: ShaderMaterial
@@ -152,7 +205,8 @@ func take_apart(mesh: Mesh, sort: Callable) -> Dictionary:
 			var part := arrays.duplicate()
 			part[Mesh.ARRAY_INDEX] = piles[key]
 			var m: ArrayMesh = out.get_or_add(key, ArrayMesh.new())
-			m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, part)
+			# Say how the corners' surface numbers are stored, or they'd be read as bytes.
+			m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, part, [], {}, mesh.surface_get_format(s) & (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT))
 			m.surface_set_material(m.get_surface_count() - 1, mesh.surface_get_material(s))
 	return out
 

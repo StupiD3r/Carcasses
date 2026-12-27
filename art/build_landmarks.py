@@ -12,6 +12,7 @@ from mathutils import Vector, Matrix, noise
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_island as I
 from build_island import Shape, col, mix, rnd, worn, boulder, OUT, HERE
+import surfaces
 
 STEEL, DARK, RUST, PALE = "5B5A55", "33343A", "7A3F30", "A39C8B"
 OLIVE, OLIVE_L, CONCRETE, TIMBER, TIMBER_D = "4F553F", "666B4C", "77746B", "65503A", "4A3B2C"
@@ -698,6 +699,7 @@ def main():
         o.select_set(True)
         bpy.context.view_layer.objects.active = o
         bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, o.name + ".glb"), export_format='GLB', use_selection=True, export_yup=True, export_vertex_color='ACTIVE')
+        surfaces.finish(os.path.join(OUT, o.name + ".glb"), "landmarks")
         print("BUILT %-14s %5d tris" % (o.name, sum(len(p.vertices) - 2 for p in o.data.polygons)))
     # Stand them together the way the game does, for the .blend and the picture.
     sites = {"radio_tower": (0, 0, 0), "generator": (3.6, 0, 2.6), "relay_station": (11.5, 0, 0), "relay_console": (11.5, .1, -1.0), "field_radio": (8.2, 0, 4.5),

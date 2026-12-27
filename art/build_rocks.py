@@ -4,16 +4,20 @@ Run:  blender --background --factory-startup --python build_rocks.py -- <glb out
 Writes rocks.blend and preview_rocks.png next to this file, and one .glb per model. The ones these took
 over from are kept in rocks.blend, in the hidden collection "_Backup" (taken from island.blend).
 
+Rocks run to 50-100 thousand triangles: a block broken along flat planes, then worn, cracked and pitted.
+Godot thins them out by itself with distance. The lighter ones they replaced are in archive-rocks.
+
 The game sizes rocks by their width, and gives them a box four fifths as wide to bump into, so they
 should fill their outline. The berries on a bush are a second object, "berries", hidden once picked.
 """
 import bpy, bmesh, math, os, sys, random
+import numpy as np
 from mathutils import Vector, Matrix, noise
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_landmarks as L
-import build_trees as T
-from build_island import Shape, col, mix, rnd, OUT, HERE, MOSS, LEAF, LEAF_D, LEAF_L
+from build_island import Shape, col, mix, rnd, material, OUT, HERE, MOSS, LEAF, LEAF_D, LEAF_L
+import surfaces
 
 STONE, STONE_D, STONE_L, WARM = "72706A", "45443F", "8C8981", "7A6F62"
 ORE, ORE_D, GOLD, GOLD_D = "5C5650", "35322F", "D9A93A", "9A6E1E"
@@ -23,65 +27,205 @@ UP = Vector((0, 0, 1))
 
 # --- Stone -----------------------------------------------------------------
 
-def hewn(size, cuts, up=.0, flat_top=0.0):
-    """A block broken along flat planes. Returns a bmesh about the origin."""
-    bm = bmesh.new()
-    bmesh.ops.create_cube(bm, size=2.4)
-    dirs = []
-    for i in range(cuts):  # spread evenly, then jostled
-        z = 1 - 2 * (i + .5) / cuts
-        a = i * 2.39996 + rnd(-.45, .45)
-        q = math.sqrt(1 - z * z)
-        dirs.append((Vector((math.cos(a) * q, math.sin(a) * q, z + up)).normalized(), rnd(.80, 1.0)))
-    if flat_top:
-        dirs.append((Vector((rnd(-.12, .12), rnd(-.12, .12), 1)).normalized(), flat_top))
-    for d, far in dirs:
-        cut = bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=d * far, plane_no=d, clear_outer=True)
-        edges = [e for e in cut["geom_cut"] if isinstance(e, bmesh.types.BMEdge)]
-        if len(edges) > 2:
-            bmesh.ops.contextual_create(bm, geom=edges)
-    bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=.05)
-    for v in bm.verts:
-        v.co = Vector((v.co.x * size[0], v.co.y * size[1], v.co.z * size[2]))
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
-    return bm
+def lattice(p, seed):
+    """Smooth noise, about -1 to 1, at each row of p."""
+    i = np.floor(p).astype(np.int64)
+    f = p - i
+    u = f * f * f * (f * (f * 6 - 15) + 10)
+    out = np.zeros(len(p))
+    for c in range(8):
+        o = np.array([c & 1, c >> 1 & 1, c >> 2 & 1])
+        g = scatter(i + o, seed) * 2 - 1
+        w = np.prod(np.where(o, u, 1 - u), axis=1)
+        out += w * ((f - o) * g).sum(1)
+    return out * 1.6
+
+
+def scatter(i, seed):
+    """Three random numbers for each whole-numbered point."""
+    h = (i[:, 0] * 73856093 ^ i[:, 1] * 19349663 ^ i[:, 2] * 83492791 ^ seed * 2654435761) & 0xffffffff
+    out = []
+    for _ in range(3):
+        h = (h ^ h >> 15) * 2246822519 & 0xffffffff
+        h = (h ^ h >> 13) * 3266489917 & 0xffffffff
+        out.append((h ^ h >> 16) & 0xffffff)
+    return np.stack(out, 1) / 0xffffff
+
+
+def layers(p, seed, octaves, gain=.5):
+    return sum(gain ** k * lattice(p * 2 ** k, seed + k) for k in range(octaves))
+
+
+def cracks(p, seed):
+    """0 along the walls between scattered cells, rising inside them."""
+    i = np.floor(p).astype(np.int64)
+    one, two = np.full(len(p), 9.0), np.full(len(p), 9.0)
+    for o in np.ndindex(3, 3, 3):
+        c = i + np.array(o) - 1
+        d = np.linalg.norm(c + scatter(c, seed) - p, axis=1)
+        two = np.minimum(two, np.maximum(one, d))
+        one = np.minimum(one, d)
+    return two - one
+
+
+BALLS = {}
+
+def ball(n):
+    """Directions spread over a sphere, and the 20 n^2 triangles between them."""
+    if n not in BALLS:
+        bm = bmesh.new()
+        bmesh.ops.create_icosphere(bm, subdivisions=1, radius=1)
+        bm.verts.ensure_lookup_table()
+        corners = np.array([v.co for v in bm.verts])
+        pts, tris = [], []
+        for face in bm.faces:
+            a, b, c = (corners[v.index] for v in face.verts)
+            at = {}
+            for i in range(n + 1):
+                for j in range(n + 1 - i):
+                    at[i, j] = len(pts)
+                    pts.append((a * (n - i - j) + b * i + c * j) / n)
+            for i in range(n):
+                for j in range(n - i):
+                    tris.append((at[i, j], at[i + 1, j], at[i, j + 1]))
+                    if i + j < n - 1:
+                        tris.append((at[i + 1, j], at[i + 1, j + 1], at[i, j + 1]))
+        bm.free()
+        pts = np.array(pts)
+        _, first, same = np.unique(np.round(pts * 1e5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+        pts = pts[first]
+        BALLS[n] = pts / np.linalg.norm(pts, axis=1)[:, None], same.reshape(-1)[np.array(tris)]
+    return BALLS[n]
+
+
+class Hewn:
+    """A block broken along flat planes, its edges worn round and its faces weathered."""
+    def __init__(self, size, cuts, up=.0, flat_top=0.0, halves=None, bands=0.0, rough=1.0):
+        self.size, self.bands, self.rough = np.array(size, float), bands, rough
+        self.seed = random.getrandbits(20)
+        planes = []
+        for i in range(cuts):  # spread evenly, then jostled
+            z = 1 - 2 * (i + .5) / cuts
+            a = i * 2.39996 + rnd(-.45, .45)
+            q = math.sqrt(1 - z * z)
+            planes.append((Vector((math.cos(a) * q, math.sin(a) * q, z + up)).normalized(), rnd(.80, 1.0)))
+        if flat_top:
+            planes.append((Vector((rnd(-.12, .12), rnd(-.12, .12), 1)).normalized(), flat_top))
+        for k in range(6):  # never longer than this any way, however few the cuts
+            planes.append((Vector([(1 if k % 2 else -1) * (i == k // 2) for i in range(3)]), 1.12))
+        self.heart = np.zeros(3)
+        if halves:  # keep one side of a split
+            side, gap = halves
+            n = Vector((-side / size[0], .18 * side / size[1], .12 * side / size[2]))
+            n = Vector((n.x * size[0] ** 2, n.y * size[1] ** 2, n.z * size[2] ** 2))
+            planes.append((n.normalized(), n.normalized().x * side * gap / size[0]))
+            self.heart = np.array([side * .45, 0, 0])
+        self.n = np.array([p for p, _ in planes])
+        self.far = np.array([f for _, f in planes]) - self.n @ self.heart
+
+    def out(self, d):
+        """The surface in each direction, and how deep in a hollow it lies."""
+        lean = np.maximum(d @ self.n.T, 1e-9) / self.far
+        r = (lean ** 34).sum(1) ** (-1 / 34)      # like the nearest plane, but rounded where they meet
+        p = (d * r[:, None] + self.heart) * self.size
+        away = d / self.size
+        away /= np.linalg.norm(away, axis=1)[:, None]
+        big = min(1.0, float(self.size.min()))    # small stones have small marks
+        q = p / big
+        lumps = .045 * layers(q * 1.5, self.seed, 3)
+        grit = .017 * layers(q * 6.5, self.seed + 9, 3, .55)
+        bent = q + .16 * np.stack([lattice(q * 2.6, self.seed + 20 + k) for k in range(3)], 1)
+        wall = cracks(bent * 1.25, self.seed + 30)
+        split = -.050 * np.exp(-(wall / .045) ** 2) * np.clip(.35 + 1.6 * lattice(q * 1.1, self.seed + 40), 0, 1)
+        chip = -.030 * np.clip(layers(q * 3.1, self.seed + 50, 2) - .22, 0, .5) * 2
+        h = lumps + grit + split + chip
+        if self.bands:      # beds of harder and softer stone
+            z = p[:, 2] * 9 + 1.6 * lattice(q * 1.1, self.seed + 60) + .5 * lattice(q * 4, self.seed + 61)
+            step = z - np.floor(z)
+            h = h - self.bands * .16 * np.exp(-((step - .5) / .17) ** 2) * (1 - np.abs(away[:, 2]))
+        h = h * self.rough
+        return p + away * (h * big)[:, None], h - lumps * self.rough
+
+
+class Stone:
+    """Collects blocks into one mesh, smooth all over: the edges are really there."""
+    def __init__(self):
+        self.p, self.c, self.t, self.m, self.count, self.mats = [], [], [], [], 0, []
+
+    def add(self, pts, tris, colours, mat):
+        if mat not in self.mats:
+            self.mats.append(mat)
+        self.p.append(pts)
+        self.c.append(colours)
+        self.t.append(tris + self.count)
+        self.m.append(np.full(len(tris), self.mats.index(mat)))
+        self.count += len(pts)
+
+    def build(self, name):
+        p, c, t, m = (np.concatenate(x) for x in (self.p, self.c, self.t, self.m))
+        me = bpy.data.meshes.new(name)
+        me.vertices.add(len(p))
+        me.vertices.foreach_set("co", p.astype(np.float32).ravel())
+        me.loops.add(t.size)
+        me.loops.foreach_set("vertex_index", t.astype(np.int32).ravel())
+        me.polygons.add(len(t))
+        me.polygons.foreach_set("loop_start", np.arange(0, t.size, 3, dtype=np.int32))
+        me.polygons.foreach_set("material_index", m.astype(np.int32))
+        me.polygons.foreach_set("use_smooth", np.ones(len(t), bool))
+        for k in self.mats:
+            me.materials.append(material(k))
+        a = me.color_attributes.new("Col", 'FLOAT_COLOR', 'POINT')
+        a.data.foreach_set("color", np.concatenate([np.clip(c, 0, 1), np.ones((len(c), 1))], 1).astype(np.float32).ravel())
+        me.color_attributes.active_color = a
+        me.update()
+        me.validate()
+        o = bpy.data.objects.new(name, me)
+        bpy.context.collection.objects.link(o)
+        return o
+
+
+def facing(p, t):
+    n = np.zeros_like(p)
+    f = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
+    for k in range(3):
+        np.add.at(n, t[:, k], f)
+    return n / np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
 
 
 def rock_paint(c0, c1, c2, moss, ground=0.0, bands=0.0):
-    """Lighter on top, dirtier low down, moss where rain settles, and layers if `bands`."""
-    base, dark, light, green = col(c0), col(c1), col(c2), col(MOSS)
-    off = Vector((rnd(0, 50), rnd(0, 50), rnd(0, 50)))
-    tone = rnd(.93, 1.06)
-    face = {}
+    """Lighter on top, dirtier low down and in the cracks, moss where rain settles."""
+    base, dark, light, green = (np.array(col(c)) for c in (c0, c1, c2, MOSS))
+    seed, tone = random.getrandbits(20), rnd(.93, 1.06)
 
-    def paint(p, n):
-        key = tuple(round(x, 2) for x in n)
-        k = face.setdefault(key, rnd(-.12, .12))  # each face its own shade
-        k2 = noise.noise(p * 1.7 + off)
-        c = mix(dark, base, .62 + .42 * n.z + k + .3 * k2)
-        c = mix(c, light, max(0, n.z - .3) * .55 + max(0, k) * 1.5)
-        if bands and abs(n.z) < .6:
-            c = c * (1 - bands * max(0, math.sin(p.z * 21 + 2 * k2)))
+    def blend(a, b, k):
+        k = np.clip(k, 0, 1)[:, None]
+        return a * (1 - k) + b * k
+
+    def paint(p, n, deep):
+        up = n[:, 2]
+        k2, k3 = layers(p * 1.7, seed, 3), layers(p * 7, seed + 5, 2)
+        c = blend(dark, base, .66 + .40 * up + .45 * k2 + .25 * k3)
+        c = blend(c, light, np.maximum(0, up - .3) * .5 + np.maximum(0, k3 - .2) * .8 + np.clip(deep * 14, 0, .5))
+        c = blend(c, light * .9 + base * .2, (layers(p * 3.3, seed + 11, 2) - .42) * 5 * (up > -.2))   # pale lichen
+        if bands:
+            c = c * (1 - bands * np.maximum(0, np.sin(p[:, 2] * 21 + 2 * k2)))[:, None]
         if moss:
-            c = mix(c, green, moss * ((n.z - .35) * 1.7 + .9 * k2 + .25 * n.y))
-        return c * tone * (.62 + .38 * min(1, max(0, (p.z - ground) / .28)))
+            c = blend(c, green * (.8 + .5 * k3)[:, None], moss * ((up - .45) * 2.2 + 1.1 * k2 + .5 * k3 + .25 * n[:, 1]) + np.clip(-deep * 9, 0, .35) * moss * (up > 0))
+        c = c * (1 + np.clip(deep * 16, -.62, .12))[:, None]
+        return c * tone * (.62 + .38 * np.clip((p[:, 2] - ground) / .28, 0, 1))[:, None]
     return paint
 
 
-def block(s, at, size, cuts=13, turn=0.0, tilt=(0, 0), paint=None, mat="solid", fine=True, up=.0, flat_top=0.0, halves=None):
-    bm = hewn(size, cuts, up, flat_top)
-    if halves:  # keep one side of a split
-        side, gap = halves
-        cut = bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=(side * gap, 0, 0), plane_no=(-side, .18 * side, .12 * side), clear_outer=True)
-        bmesh.ops.contextual_create(bm, geom=[e for e in cut["geom_cut"] if isinstance(e, bmesh.types.BMEdge)])
-        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
-    if fine:  # more corners, so there's somewhere to put the colour
-        bmesh.ops.triangulate(bm, faces=bm.faces[:])
-        long = [e for e in bm.edges if e.calc_length() > .42]
-        bmesh.ops.subdivide_edges(bm, edges=long, cuts=1)
-        bmesh.ops.triangulate(bm, faces=bm.faces[:])
+def block(s, at, size, cuts=13, turn=0.0, tilt=(0, 0), paint=None, mat="solid", n=12, up=.0, flat_top=0.0, halves=None, bands=0.0, rough=1.0):
+    """`n` sets the detail: 20 n^2 triangles. Returns the block and where it went, to find its surface again."""
+    b = Hewn(size, cuts, up, flat_top, halves, bands, rough)
+    d, t = ball(n)
+    p, deep = b.out(d)
     m = Matrix.Translation(at) @ Matrix.Rotation(turn, 4, 'Z') @ Matrix.Rotation(tilt[0], 4, 'X') @ Matrix.Rotation(tilt[1], 4, 'Y')
-    s.bmesh(bm, paint or rock_paint(STONE, STONE_D, STONE_L, 0), mat, m, 8)
+    r = np.array(m)
+    p = p @ r[:3, :3].T + r[:3, 3]
+    s.add(p, t, (paint or rock_paint(STONE, STONE_D, STONE_L, 0))(p, facing(p, t), deep), mat)
+    return b
 
 
 def rubble(s, count, r, small, big, moss=.5, c=STONE, start=0.0, sweep=math.tau):
@@ -89,14 +233,14 @@ def rubble(s, count, r, small, big, moss=.5, c=STONE, start=0.0, sweep=math.tau)
         a = start + sweep * (i + rnd(.1, .9)) / count
         k = rnd(small, big)
         block(s, (math.cos(a) * r[0], math.sin(a) * r[1], k * .25), (k * rnd(.9, 1.25), k, k * rnd(.6, .85)), 9, rnd(0, 6), (rnd(-.2, .2), rnd(-.2, .2)),
-            rock_paint(c, STONE_D, STONE_L, moss), fine=False)
+            rock_paint(c, STONE_D, STONE_L, moss))
 
 
 def rock_a():
     """A big mossy boulder, half sunk."""
     random.seed(91)
-    s = Shape()
-    block(s, (0, 0, .42), (1.02, .92, .80), 17, .3, (.06, -.05), rock_paint(STONE, STONE_D, STONE_L, 1.0))
+    s = Stone()
+    block(s, (0, 0, .42), (1.02, .92, .80), 17, .3, (.06, -.05), rock_paint(STONE, STONE_D, STONE_L, 1.0), n=62)
     rubble(s, 5, (1.0, .92), .16, .30, .8, start=-.6, sweep=3.6)
     return [s.build("rock")]
 
@@ -104,14 +248,14 @@ def rock_a():
 def rock_b():
     """One that frost has split in two."""
     random.seed(92)
-    s = Shape()
+    s = Stone()
     for side, tilt in ((-1, -.05), (1, .15)):
         random.seed(921)  # the same block both times
-        block(s, (side * .11, side * .03, .42), (1.12, .84, .88), 17, 0, (0, tilt), rock_paint(WARM, STONE_D, STONE_L, .7), halves=(side, .03))
+        block(s, (side * .11, side * .03, .42), (1.12, .84, .88), 17, 0, (0, tilt), rock_paint(WARM, STONE_D, STONE_L, .7), halves=(side, .03), n=44)
     random.seed(922)
     for i in range(4):  # chips in the gap
         k = rnd(.07, .13)
-        block(s, (rnd(-.06, .10), -.66 + i * .40, .06), (k, k, k * .8), 8, rnd(0, 6), fine=False, paint=rock_paint(WARM, STONE_D, STONE_L, .3))
+        block(s, (rnd(-.06, .10), -.66 + i * .40, .06), (k, k, k * .8), 8, rnd(0, 6), n=8, paint=rock_paint(WARM, STONE_D, STONE_L, .3))
     rubble(s, 3, (1.12, .90), .15, .24, .5, WARM, 2.2, 2.4)
     return [s.build("rock")]
 
@@ -119,10 +263,10 @@ def rock_b():
 def rock_c():
     """Slabs lying in layers."""
     random.seed(93)
-    s = Shape()
+    s = Stone()
     z = -.06
     for i, (w, d, h, x, y) in enumerate(((1.12, .92, .24, 0, 0), (1.02, .86, .17, -.05, .06), (.88, .70, .22, .10, .02), (.60, .50, .14, -.02, .08))):
-        block(s, (x, y, z + h), (w, d, h * 1.25), 13, .25 * i - .2, (rnd(-.04, .04), .07), rock_paint(WARM if i % 2 else STONE, STONE_D, STONE_L, .9 if i > 1 else .4, bands=.22), flat_top=.8)
+        block(s, (x, y, z + h), (w, d, h * 1.25), 13, .25 * i - .2, (rnd(-.04, .04), .07), rock_paint(WARM if i % 2 else STONE, STONE_D, STONE_L, .9 if i > 1 else .4, bands=.12), flat_top=.8, bands=.35, n=(36, 34, 32, 28)[i])
         z += h * 1.75
     rubble(s, 3, (1.14, .94), .13, .22, .4, WARM, .4, 2.0)
     return [s.build("rock")]
@@ -131,9 +275,9 @@ def rock_c():
 def rock_d():
     """A leaning tooth of bare rock."""
     random.seed(94)
-    s = Shape()
-    block(s, (0, .05, .50), (.80, .70, 1.02), 16, .2, (.13, .16), rock_paint(STONE, STONE_D, STONE_L, .45, bands=.12), up=.12)
-    block(s, (-.52, -.30, .22), (.46, .44, .52), 12, 1.0, (-.1, -.25), rock_paint(STONE, STONE_D, STONE_L, .7))
+    s = Stone()
+    block(s, (0, .05, .50), (.80, .70, 1.02), 16, .2, (.13, .16), rock_paint(STONE, STONE_D, STONE_L, .45, bands=.08), up=.12, bands=.16, n=54)
+    block(s, (-.52, -.30, .22), (.46, .44, .52), 12, 1.0, (-.1, -.25), rock_paint(STONE, STONE_D, STONE_L, .7), n=30)
     rubble(s, 4, (.86, .78), .13, .24, .6, start=-1.0, sweep=2.8)
     return [s.build("rock")]
 
@@ -141,9 +285,9 @@ def rock_d():
 def rock_e():
     """A huddle of smaller boulders."""
     random.seed(95)
-    s = Shape()
+    s = Stone()
     for x, y, w, h, c in ((-.42, .10, .62, .62, STONE), (.48, .22, .54, .50, WARM), (.10, -.44, .48, .40, STONE), (.74, -.36, .26, .24, STONE)):
-        block(s, (x, y, h * .32), (w, w * .9, h * 1.18), 14, rnd(0, 6), (rnd(-.12, .12), rnd(-.12, .12)), rock_paint(c, STONE_D, STONE_L, .95))
+        block(s, (x, y, h * .32), (w, w * .9, h * 1.18), 14, rnd(0, 6), (rnd(-.12, .12), rnd(-.12, .12)), rock_paint(c, STONE_D, STONE_L, .95), n=round(56 * w))
     rubble(s, 3, (.98, .74), .10, .17, .6, start=2.4, sweep=2.2)
     return [s.build("rock")]
 
@@ -151,63 +295,79 @@ def rock_e():
 def rock_f():
     """Low and broad, worn smooth on top and thick with moss."""
     random.seed(96)
-    s = Shape()
-    block(s, (0, 0, .24), (1.10, .86, .56), 18, 0, (.05, .09), rock_paint(STONE, STONE_D, STONE_L, 1.35), flat_top=.86)
-    block(s, (.62, .52, .16), (.40, .36, .34), 12, .7, (0, -.1), rock_paint(WARM, STONE_D, STONE_L, .9))
+    s = Stone()
+    block(s, (0, 0, .24), (1.10, .86, .56), 18, 0, (.05, .09), rock_paint(STONE, STONE_D, STONE_L, 1.35), flat_top=.86, n=56, rough=.8)
+    block(s, (.62, .52, .16), (.40, .36, .34), 12, .7, (0, -.1), rock_paint(WARM, STONE_D, STONE_L, .9), n=24)
     rubble(s, 3, (1.08, .84), .12, .22, .9, start=3.2, sweep=2.4)
     return [s.build("rock")]
 
 
 def nugget(s, at, r, d):
     """A lump of gold standing out of the stone along d."""
-    bm = hewn((r, r, r * 1.25), 7)
-    a, b = col(GOLD), col(GOLD_D)
+    a, b = np.array(col(GOLD)), np.array(col(GOLD_D))
     k = rnd(.88, 1.08)
-    s.bmesh(bm, lambda p, n: mix(b, a, .60 + .5 * n.z) * k, "gold", Matrix.Translation(at) @ Vector(d).to_track_quat('Z', 'Y').to_matrix().to_4x4() @ Matrix.Rotation(rnd(0, 6), 4, 'Z'), 8)
+    h = Hewn((r, r, r * 1.1), 12, rough=1.3)
+    way, t = ball(8)
+    p, deep = h.out(way)
+    m = np.array(Matrix.Translation(at) @ Vector(d).to_track_quat('Z', 'Y').to_matrix().to_4x4() @ Matrix.Rotation(rnd(0, 6), 4, 'Z'))
+    p = p @ m[:3, :3].T + m[:3, 3]
+    n = facing(p, t)
+    s.add(p, t, (b + (a - b) * np.clip(.60 + .5 * n[:, 2:3] + 8 * deep[:, None], 0, 1)) * k, "gold")
 
 
 def ore(seed, size, veins, extra):
     """Dark rock with gold running through it in seams."""
     random.seed(seed)
-    s = Shape()
-    at = Vector((0, 0, size[2] * .52))
-    bm = hewn(size, 16)
-    planes = [(f.normal.copy(), f.calc_center_median().copy()) for f in bm.faces]
-    bm.free()
-    paint = rock_paint(ORE, ORE_D, STONE, .12)
-    random.seed(seed)  # the same rock again
-    block(s, at, size, 16, 0, (0, 0), paint)
+    s = Stone()
+    at = np.array((0, 0, size[2] * .52))
+    rock = block(s, at, size, 16, 0, (0, 0), rock_paint(ORE, ORE_D, STONE, .12), n=48)
 
-    def surface(d):  # how far out the rock goes that way
-        return min((c.dot(n) / d.dot(n) for n, c in planes if d.dot(n) > .05), default=1)
-    gold = col(GOLD)
+    def surface(d):
+        p, _ = rock.out(d / np.linalg.norm(d, axis=1)[:, None])
+        return p + at
+    gold, dull = np.array(col(GOLD)), np.array(col(GOLD_D))
     for axis, a0, a1, count in veins:
         axis = Vector(axis).normalized()
-        u = axis.orthogonal().normalized()
-        v = axis.cross(u)
-        pts = []
-        for i in range(count * 6 + 1):
-            a = a0 + (a1 - a0) * i / (count * 6)
-            d = (u * math.cos(a) + v * math.sin(a) + axis * .10 * math.sin(a * 5)).normalized()
-            pts.append((d, at + d * surface(d)))
-        wide = [rnd(.016, .040) for _ in pts]
-        for i, ((d0, p0), (d1, p1)) in enumerate(zip(pts, pts[1:])):   # the seam itself, a low ridge
-            if min(p0.z, p1.z) < .02:
-                continue
-            side = (p1 - p0).cross(d0).normalized()
-            tone = gold * rnd(.70, .92)
-            r0, r1 = p0 + d0 * .035, p1 + d1 * .035
-            for sg in (-1, 1):
-                e0, e1 = p0 + side * sg * wide[i] - d0 * .01, p1 + side * sg * wide[i + 1] - d1 * .01
-                T.flat(s, [r0, r1, e1, e0], tone, "gold", d0 + d1 + side * sg)
+        u = np.array(axis.orthogonal().normalized())
+        v = np.cross(np.array(axis), u)
+        axis = np.array(axis)
+        along = np.linspace(a0, a1, count * 32 + 1)
+        mark = random.getrandbits(20)
+        wander = np.stack([along * 3, np.zeros_like(along), np.zeros_like(along)], 1)
+        mid = .10 * np.sin(along * 5) + .05 * lattice(wander * 1.7, mark)
+        wide = .050 + .045 * lattice(wander * 2.3, mark + 1) + .022 * lattice(wander * 9, mark + 2)
+        wide = np.maximum(wide, .012)
+        wide *= np.clip(np.minimum(along - a0, a1 - along) * 6, 0, 1) if a1 - a0 < 6.2 else 1
+        rows = []
+        for k in np.linspace(-1, 1, 9):     # across the seam: a low rounded ridge, sunk at the sides
+            d = u * np.cos(along)[:, None] + v * np.sin(along)[:, None] + axis * (mid + k * wide)[:, None]
+            p = surface(d)
+            out = d / np.linalg.norm(d, axis=1)[:, None]
+            rise = .020 * (1 - k * k) ** .6 * (1 + .9 * lattice(wander * 11 + k * 3, mark + 3)) - .008
+            rows.append(p + out * rise[:, None])
+        p = np.stack(rows, 1)               # along, across
+        long, across = p.shape[:2]
+        i, j = np.meshgrid(np.arange(long - 1), np.arange(across - 1), indexing="ij")
+        q = (i * across + j).ravel()
+        t = np.concatenate([np.stack([q, q + across, q + across + 1], 1), np.stack([q, q + across + 1, q + 1], 1)])
+        p = p.reshape(-1, 3)
+        if (facing(p, t) * (p - at)).sum() < 0:
+            t = t[:, ::-1]
+        shade = np.clip(.62 + .6 * lattice(p * 9, mark + 4), 0, 1)[:, None]
+        s.add(p, t, dull + (gold - dull) * shade, "gold")
         for i in range(count):
-            d, p = pts[i * 6 + 2]
-            if p.z > .06:
-                nugget(s, p, rnd(.06, .115), (d + Vector((rnd(-.4, .4), rnd(-.4, .4), rnd(-.1, .4)))).normalized())
+            a = i * 32 + 11
+            d = u * math.cos(along[a]) + v * math.sin(along[a]) + axis * mid[a]
+            spot = surface(d[None])[0]
+            if spot[2] > .06:
+                out = Vector(d).normalized()
+                nugget(s, spot, rnd(.045, .085), (out + Vector((rnd(-.4, .4), rnd(-.4, .4), rnd(-.1, .4)))).normalized())
+                near = surface((d + np.array([rnd(-.09, .09) for _ in range(3)]))[None])[0]   # and a smaller one by it
+                nugget(s, near, rnd(.025, .045), out)
     for i in range(extra):
         a = rnd(0, 6.28)
         k = rnd(.10, .20)
-        block(s, (math.cos(a) * size[0] * .98, math.sin(a) * size[1] * .98, k * .3), (k * 1.2, k, k * .8), 9, rnd(0, 6), fine=False, paint=rock_paint(ORE, ORE_D, STONE, .1))
+        block(s, (math.cos(a) * size[0] * .98, math.sin(a) * size[1] * .98, k * .3), (k * 1.2, k, k * .8), 9, rnd(0, 6), paint=rock_paint(ORE, ORE_D, STONE, .1))
         if i % 2 == 0:
             nugget(s, (math.cos(a) * size[0] * .98, math.sin(a) * size[1] * .98, k * .95), .05, UP)
     return [s.build("rock")]
@@ -216,15 +376,80 @@ def ore(seed, size, veins, extra):
 def pebbles():
     """A scatter of loose stones."""
     random.seed(97)
-    s = Shape()
+    s = Stone()
     for i in range(8):
         a, r = i * 2.4, .12 * math.sqrt(i) * 1.3
         k = rnd(.05, .13) if i else .15
-        block(s, (math.cos(a) * r, math.sin(a) * r, k * .28), (k * rnd(1, 1.3), k, k * .7), 8, rnd(0, 6), fine=False, paint=rock_paint(WARM if i % 3 == 0 else STONE, STONE_D, STONE_L, .3))
+        block(s, (math.cos(a) * r, math.sin(a) * r, k * .28), (k * rnd(1, 1.3), k, k * .7), 8, rnd(0, 6), n=5, paint=rock_paint(WARM if i % 3 == 0 else STONE, STONE_D, STONE_L, .3))
     return [s.build("stones")]
 
 
 # --- Plants ----------------------------------------------------------------
+
+def wood(s, pts, radii, c0, c1, n=8, roots=0, spread=1.0, moss=0.0, rough=.14, end=True, start=False):
+    """A trunk or branch. `roots` ridges flare out near the ground; moss creeps up one side. `start`
+    and `end` close it off."""
+    pts = [Vector(p) for p in pts]
+    c0, c1, green = col(c0), col(c1), col(MOSS)
+    phase, off = rnd(0, 6), Vector((rnd(0, 50), rnd(0, 50), 0))
+    tones = [rnd(.78, 1.12) for _ in range(n)]
+    rings = []
+    for i, (p, r) in enumerate(zip(pts, radii)):
+        d = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized()
+        a = d.orthogonal().normalized() if abs(d.z) < .9 else (Vector((1, 0, 0)) - d * d.x).normalized()
+        b = d.cross(a)
+        flare = max(0, 1 - max(p.z, 0) / .85) ** 2 if roots else 0
+        ring = []
+        for k in range(n):
+            t = math.tau * k / n
+            o = a * math.cos(t) + b * math.sin(t)
+            ridge = max(0, math.cos(roots * t + phase)) if roots else 0
+            w = 1 + rough * noise.noise(Vector((k * 1.7, p.z * 1.3, r * 9)) + off) + flare * ridge * spread
+            c = mix(c0, c1, i / max(1, len(pts) - 1)) * tones[k] * (1 - .35 * flare * (1 - ridge))
+            if moss:
+                c = mix(c, green, moss * (o.y * .5 + .5) * max(0, 1 - max(p.z, 0) / 1.8) + .5 * moss * noise.noise(p * 2 + o + off))
+            ring.append(s.vert(p + o * r * w, o + d * .001 + UP * .35 * flare, c))
+        rings.append(ring)
+    for a, b in zip(rings, rings[1:]):
+        for k in range(n):
+            s.face([a[k], a[(k + 1) % n], b[(k + 1) % n], b[k]], "solid")
+    if end:
+        s.face(rings[-1], "solid")
+    if start:
+        s.face(rings[0][::-1], "solid")
+    return rings
+
+
+def foliage(s, c, r, sprays, lo, hi, tints, flat=.82, size=(.38, .56), narrow=.30, lift=.35, tone=1.0):
+    """A dark ragged heart with leaf sprays standing off it."""
+    c = Vector(c)
+    d0, d1, d2 = tints
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=2, radius=r * .64)
+    seed = Vector((rnd(0, 99), rnd(0, 99), 0))
+    for v in bm.verts:
+        v.co *= 1 + .55 * noise.noise(v.co * 2.0 / r + seed)
+        v.co.z *= flat
+    for f in bm.faces:
+        s.face([s.vert(c + v.co, v.co, mix(d0, d1, .05 + .35 * v.co.z / r + .30 * (c.z + v.co.z - lo) / (hi - lo)) * tone * .9) for v in f.verts], "leaf")
+    bm.free()
+    for i in range(sprays):
+        # Spread evenly over the ball, rather than by chance, so fewer do the job.
+        z = 1 - 1.72 * (i + .5) / sprays
+        a = i * 2.39996 + rnd(-.3, .3)
+        q = math.sqrt(max(0, 1 - z * z))
+        d = Vector((math.cos(a) * q, math.sin(a) * q, z))
+        p = c + Vector((d.x, d.y, d.z * flat)) * r * rnd(.60, .98)
+        side = d.cross(Vector((rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)))).normalized()
+        h = (p.z - lo) / (hi - lo)
+        shade = mix(mix(d0, d1, .35 + .5 * h + .3 * d.z), d2, max(0, d.z) * .55 + (h - .6) * .5 + rnd(-.15, .15)) * tone * rnd(.85, 1.12)
+        ln = r * rnd(*size)
+        n = (d + UP * .35).normalized()
+        for a in (-52, 0, 52):  # three leaves from one stem
+            out = (Matrix.Rotation(math.radians(a + rnd(-10, 10)), 3, d.cross(side)) @ side + d * rnd(.25, .7) + UP * (lift - .35)).normalized()
+            w = out.cross(d).normalized() * ln * narrow
+            s.face([s.vert(p, n, shade * .72), s.vert(p + out * ln * .5 + w, n, shade), s.vert(p + out * ln, n, shade * 1.12), s.vert(p + out * ln * .5 - w, n, shade)], "leaf")
+
 
 def bush():
     """Berry bush. The berries sit on the outside, where you can see them."""
@@ -234,10 +459,10 @@ def bush():
     tints = (col(LEAF_D), col(LEAF) * .96, col(LEAF_L) * .92)
     lumps = (((-.05, .05, .56), .56), ((.46, .12, .40), .42), ((-.40, -.26, .38), .42), ((.12, -.44, .34), .38), ((-.22, .46, .34), .36))
     for i, (p, r) in enumerate(lumps):
-        T.foliage(s, p, r, 24 if i == 0 else 17, -.05, 1.1, tints, .80, (.42, .62), .30, .40)
+        foliage(s, p, r, 24 if i == 0 else 17, -.05, 1.1, tints, .80, (.42, .62), .30, .40)
     for i in range(6):
         a = i * 1.05
-        T.wood(s, [(math.cos(a) * .05, math.sin(a) * .05, -.05), (math.cos(a) * .30, math.sin(a) * .30, .38)], [.025, .012], TWIG, TWIG, 4, end=False)
+        wood(s, [(math.cos(a) * .05, math.sin(a) * .05, -.05), (math.cos(a) * .30, math.sin(a) * .30, .38)], [.025, .012], TWIG, TWIG, 4, end=False)
     red, deep = col("A3262A"), col("5E1418")
     for i in range(15):
         p, r = lumps[(i * 2) % 5]
@@ -333,6 +558,7 @@ def main():
             o.select_set(True)
         bpy.context.view_layer.objects.active = obs[0]
         bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, name + ".glb"), export_format='GLB', use_selection=True, export_yup=True, export_vertex_color='ACTIVE')
+        surfaces.finish(os.path.join(OUT, name + ".glb"), "island")
         lo = [min(v.co[i] for o in obs for v in o.data.vertices) for i in range(3)]
         hi = [max(v.co[i] for o in obs for v in o.data.vertices) for i in range(3)]
         print("BUILT %-10s %5d tris  %.2f wide %.2f high %.2f deep  middle %.2f %.2f" % (name, sum(len(p.vertices) - 2 for o in obs for p in o.data.polygons), hi[0] - lo[0], hi[2], hi[1] - lo[1], (hi[0] + lo[0]) / 2, (hi[1] + lo[1]) / 2))

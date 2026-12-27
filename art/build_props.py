@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_landmarks as L
 from build_landmarks import g, box, plate, rod, pipe, sag, lathe, corrugated, rusty
 from build_island import Shape, col, mix, rnd, worn, OUT, HERE, MOSS
+import surfaces
 
 STEEL, DARK, RUST, PALE = L.STEEL, L.DARK, L.RUST, L.PALE
 OLIVE, OLIVE_D, OLIVE_L, PINEWOOD, PINEWOOD_D = "4F553F", "3B4030", "666B4C", "8A7252", "5F4C37"
@@ -609,6 +610,7 @@ def main():
             o.select_set(True)
         bpy.context.view_layer.objects.active = obs[0]
         bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, name + ".glb"), export_format='GLB', use_selection=True, export_yup=True, export_vertex_color='ACTIVE')
+        surfaces.finish(os.path.join(OUT, name + ".glb"), "island")
         print("BUILT %-12s %5d tris" % (name, sum(len(p.vertices) - 2 for o in obs for p in o.data.polygons)))
         if name == "campfire":
             x, row = 0, -3.2

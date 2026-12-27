@@ -13,6 +13,7 @@ from mathutils import Vector, Matrix
 import build_guns as g
 import build_characters as bc
 from build_guns import begin, end, box, rod, ball, side, finger, forearm, add
+import surfaces
 
 g.PALETTE.update({
     "bark": ("46382B", 0, .95), "cut": ("9A7B54", 0, .85), "haft": ("6B4A30", 0, .75), "haft_d": ("4A3424", 0, .8),
@@ -266,14 +267,18 @@ def fist(s=1, r=.0165):
     box((h + .018, h + .024), (-.040, .002), (-.032, .032), "glove_d", .003)
     for i in range(4):
         z = .0295 - i * .0195
-        finger([(h, -.010, z), (h, .016, z - .001), (.002, .0285, z - .002), (-h + .001, .010, z - .002), (-h + .004, -.006, z - .001)], .0095)
+        finger([(h, -.010, z), (h, .016, z - .001), (.002, .0285, z - .002), (-h + .001, .010, z - .002), (-h + .004, -.006, z - .001)], .0095, name="f%d" % i)
         box((-.002, h + .006), (.030, .040), (z - .0075, z + .0065), "glove_d", .003)
-    finger([(-r + .006, -.040, .020), (-h - .002, -.014, .030), (-h - .001, .012, .026)], .0100)
+    finger([(-r + .006, -.040, .020), (-h - .002, -.014, .030), (-h - .001, .012, .026)], .0100, name="t")
     forearm((.022, -.066, -.030), (.120, -.40, -.235))
     if s < 0:
         g.current.verts.ensure_lookup_table()
         for v in g.current.verts:
             v.co.x *= -1
+        for b in g.bones:
+            for q in (1, 2):
+                b[q] = Vector((-b[q][0], b[q][1], b[q][2]))
+            b[4] = Vector((b[4][0], -b[4][1], -b[4][2]))    # the way a joint turns is mirrored the other way about
 
 
 def arm_tool():
@@ -291,8 +296,8 @@ def arms_bow():
     box((.012, .036), (-.075, -.012), (-.040, .036), "glove", .011)
     box((.034, .040), (-.066, -.022), (-.030, .026), "glove_d", .003)
     for i, z in enumerate((.022, -.012, -.031)):
-        finger([(.020, -.020, z), (.016, .010, z), (-.004, .012, z), (-.012, -.008, z)], .0092)
-    finger([(.010, -.050, .022), (-.008, -.028, .026), (-.012, -.008, .020)], .0098)
+        finger([(.020, -.020, z), (.016, .010, z), (-.004, .012, z), (-.012, -.008, z)], .0092, name="f%d" % i)
+    finger([(.010, -.050, .022), (-.008, -.028, .026), (-.012, -.008, .020)], .0098, name="t")
     forearm((.026, -.095, -.010), (.150, -.42, -.150))
     return [left, end("arm_r")]
 
@@ -597,14 +602,11 @@ def main():
     bc.make_materials()
     for i, (name, build) in enumerate(MODELS):
         obs = build()
-        bpy.ops.object.select_all(action='DESELECT')
-        for o in obs:
-            o.select_set(True)
-        bpy.ops.export_scene.gltf(filepath=os.path.join(g.OUT, name + ".glb"), export_format='GLB', use_selection=True, export_yup=True, export_vertex_color='ACTIVE')
+        g.pick(obs)
+        bpy.ops.export_scene.gltf(filepath=os.path.join(g.OUT, name + ".glb"), export_format='GLB', use_selection=True, export_yup=True, export_vertex_color='ACTIVE', export_animations=False)
+        surfaces.finish(os.path.join(g.OUT, name + ".glb"), "items")
         print("BUILT", name, sum(len(p.vertices) - 2 for o in obs for p in o.data.polygons), "tris")
-        for o in obs:
-            o.name = name + "_" + o.name.split(".")[0]
-            o.location += Vector((i % 8 * .9, 0, -(i // 8) * 1.1))
+        g.file_away(name, obs, (i % 8 * .9, 0, -(i // 8) * 1.1))
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(HERE, "items.blend"))
     print("DONE")
 

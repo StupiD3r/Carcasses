@@ -11,6 +11,7 @@ import bpy, bmesh
 from mathutils import Vector, Matrix
 import build_island as bi
 from build_island import Shape, tube, box, beam, col, mix, rnd
+import surfaces
 
 G = 2.5
 H = G / 2
@@ -278,6 +279,7 @@ def main():
         bpy.context.view_layer.objects.active = o
         if name in KEPT:
             bpy.ops.export_scene.gltf(filepath=os.path.join(bi.OUT, name + ".glb"), export_format='GLB', use_selection=True, export_yup=True, export_vertex_color='ACTIVE')
+            surfaces.finish(os.path.join(bi.OUT, name + ".glb"), "structures")
         print("BUILT %-10s %5d tris" % (name, sum(len(p.vertices) - 2 for p in o.data.polygons)))
         o.name = name
         o.location = (i % 5 * 3.6, i // 5 * 5, 0)

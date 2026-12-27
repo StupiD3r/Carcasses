@@ -69,13 +69,15 @@ var _t := 0.0
 var _idle := 9.0
 var _count := 0
 var _drawn := 1.0
+var _squeeze := 0.0    # how hard the fist is closed
 
 
 ## Take hold of a freshly made arm, and the tool in its fist.
 func grip(holder: Node3D, arm: Node3D, tool: Node3D) -> void:
 	holder.position = GRIP
 	holder.rotation = GRIP_TURN
-	_arm = Arm.new(self, arm)
+	arm.reparent(self, false)
+	_arm = Arm.new(arm.find_child("arm_r", true, false))
 	_held = tool
 	if tool:
 		_held_rest = tool.basis
@@ -165,7 +167,7 @@ func pose(delta: float, bob: Vector3) -> void:
 
 ## Put the tool and every joint of the arm where the pose wants them.
 func _place() -> void:
-	if _arm == null or not is_instance_valid(_arm.hand):
+	if _arm == null or not is_instance_valid(_arm.node):
 		return
 	var grip_turn := Basis.from_euler(GRIP_TURN)
 	var move := Basis.from_euler(_now[1])
@@ -177,6 +179,10 @@ func _place() -> void:
 	var up := clampf(_now[0].y / 0.25, 0.0, 1.0)
 	var out := Vector3(0.75, -0.75 + 1.05 * across + 0.45 * up, 0.0)  # the elbow lifts as you reach over
 	_arm.reach(Transform3D(hand, GRIP), transform.affine_inverse() * SHOULDER, transform.basis.inverse() * out)
+	# Fingers clench as the blow goes in, and loosen a little between blows.
+	var speed: float = (_speed[0] as Vector3).length() if not _keys.is_empty() else 0.0
+	_squeeze = lerpf(_squeeze, clampf(speed / 3.0, 0.0, 1.0), 0.25)
+	_arm.open_hand(0.05 - 0.09 * _squeeze)
 
 
 func _follow_keys() -> void:

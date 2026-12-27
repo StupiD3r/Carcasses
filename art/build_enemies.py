@@ -11,6 +11,7 @@ import bpy
 from mathutils import Vector, Matrix, Quaternion, noise
 import build_characters as bc
 from build_characters import *
+import surfaces
 
 SICK, SICK_D, GORE = "7C7860", "5E5B48", "3C1210"
 IRON, IRON_D, RUSTY, HAZ = "5A5C5E", "3E4042", "6B4632", "8A7434"
@@ -35,7 +36,8 @@ def bulk_up(torso=1.0, arms=1.0, legs=1.0, head_=1.0):
     """Widen a finished body bone by bone, taking the skeleton along."""
     k = {"spine": torso, "hips": legs, "head": head_, "root": 1}
     for s in (".L", ".R"):
-        k["arm" + s] = k["forearm" + s] = arms
+        for b in ("arm", "forearm", "hand", "fingers", "tips", "thumb"):
+            k[b + s] = arms
         k["leg" + s] = k["shin" + s] = legs
     for i, (ob, w, g) in enumerate(bc.parts):
         ws = [w(v.co) if callable(w) else {w: 1.0} for v in ob.data.vertices]
@@ -89,7 +91,7 @@ def reach(s, target):
 def held(s, hold, build):
     """Build an object as it sits in the held pose, then carry it back to the rest pose."""
     n = len(bc.parts)
-    build("forearm" + sd(s))
+    build("hand" + sd(s))
     inv = fore_matrix(s, hold["arm" + sd(s)], hold["forearm" + sd(s)]).inverted()
     for ob, _, _ in bc.parts[n:]:
         ob.data.transform(inv)
@@ -117,7 +119,7 @@ def claws(s, color="3A342A"):
     x, y = arm_at(s, .935)
     for k in range(4):
         p = Vector((x - .010 * s, y - .052 + k * .0215, .782))
-        rod(p, p + Vector((-.006 * s, -.006, -.024)), .006, .001, color, "forearm" + sd(s), 5, "hard")
+        rod(p, p + Vector((-.006 * s, -.006, -.024)), .006, .001, color, "tips" + sd(s), 5, "hard")
 
 
 def gas_mask(color=BLACK, lens="2B3A36", filters=1):
@@ -138,7 +140,7 @@ def crown(color):
 
 def club(length, head_size, head_color, shaft=BROWN_D, s=R, r=.017):
     """A weapon in the resting fist, pointing forward and a little down."""
-    b = "forearm" + sd(s)
+    b = "hand" + sd(s)
     x, y = arm_at(s, .935)
     p = Vector((x + .002 * s, y - .012, .845))
     d = Vector((0, -.96, -.18)).normalized()
@@ -174,7 +176,7 @@ def grunt():
     belt(BROWN_D, .955, grow=.010)
     grime(.75, GORE, 1.5, 2.0, 6)
     grime(.5, "2E2A22", 9, 9.0, 4)
-    return dict(hold={"arm.L": (-58, 6, 0), "forearm.L": (-24, 0, 0), "arm.R": (-30, 8, 0), "forearm.R": (-46, 0, 0)},
+    return dict(bare=True, hold={"arm.L": (-58, 6, 0), "forearm.L": (-24, 0, 0), "arm.R": (-30, 8, 0), "forearm.R": (-46, 0, 0)},
                 spine=(12, 6, 0), head=(-4, -14, 0), stride=17, knee=26, drag=True, attack="claw", die="crumple")
 
 
@@ -195,7 +197,7 @@ def runner():
     boots("33302D", high=.19)
     grime(.8, GORE, 1.66, 5.0, 7)
     grime(.4, "2E2A22", 9, 3.0, 4)
-    return dict(hold={"arm.L": (-20, -14, 0), "forearm.L": (-70, 0, 0), "arm.R": (-20, 14, 0), "forearm.R": (-70, 0, 0)}, swing=26,
+    return dict(bare=True, hold={"arm.L": (-20, -14, 0), "forearm.L": (-70, 0, 0), "arm.R": (-20, 14, 0), "forearm.R": (-70, 0, 0)}, swing=26,
                 spine=(24, 0, 0), head=(-20, 0, 6), stride=30, run=54, run_lean=36, attack="claw", die="flop")
 
 
@@ -234,7 +236,7 @@ def boss():
     grime(.7, GORE, 1.62, 1.0, 5)
     grime(.5, "3A3A2C", 9, 6.0, 3.5)
     bulk_up(1.5, 1.62, 1.28, 1.12)
-    return dict(hold={"arm.L": (-14, -13, 0), "forearm.L": (-32, 0, 0), "arm.R": (-14, 13, 0), "forearm.R": (-32, 0, 0)}, swing=20,
+    return dict(bare=True, hold={"arm.L": (-14, -13, 0), "forearm.L": (-32, 0, 0), "arm.R": (-14, 13, 0), "forearm.R": (-32, 0, 0)}, swing=20,
                 spine=(17, 0, 0), head=(-13, 0, 0), stride=22, run=34, attack="smash", die="flop")
 
 
@@ -569,6 +571,8 @@ def body_clips(st):
     hold, sp, hd = st["hold"], st.get("spine", (4, 0, 0)), st.get("head", (0, 0, 0))
     swing = st.get("swing", 6)
     rest = {**hold, "spine": sp, "head": hd, "leg.L": (-3, 0, 0), "leg.R": (3, 0, 0), "shin.L": (6, 0, 0), "shin.R": (5, 0, 0)}
+    if st.get("bare"):         # nothing in its hands, so they can claw at you
+        rest.update(curl(32), **{"hand.L": (14, 0, 0), "hand.R": (10, 0, 0)})
     with_ = lambda **k: {**rest, **{b.replace("_", "."): add(rest.get(b.replace("_", "."), (0, 0, 0)), v) for b, v in k.items()}}
     c = {"idle": [(0, rest), (24, with_(spine=(2.5, 0, 2), head=(-2, 0, 6), arm_L=(-3, 0, 0), arm_R=(2, 0, 0))), (48, with_(spine=(0, 0, -2), head=(1, 0, -5))), (64, rest)]}
 
@@ -590,6 +594,10 @@ def body_clips(st):
                 p["arm." + side] = add(hold["arm." + side], (swing_ + (5 * wave(2 * u + .2) if claw else 0), 0, 0))
                 p["forearm." + side] = add(hold["forearm." + side], (-.55 * abs(swing_) * (1.4 if run else .8), 0, 0))
             lurch = (7 if claw else 3) * wave(t + .08)
+            if st.get("bare"):
+                for side in ("L", "R"):
+                    p["hand." + side] = (16 + 8 * wave(t + .2), 0, 0)
+                    p["fingers." + side] = (0, (34 + 12 * wave(2 * t)) * (1 if side == "L" else -1), 0)
             p["spine"] = add(sp, (extra + (3 if run else 1.5) * math.cos(2 * t * math.tau), lurch, -(9 if run else 6) * math.cos(t * math.tau)))
             p["head"] = add(hd, (-extra * .7 - 2 * math.cos(2 * t * math.tau), -lurch * .5 + (8 * wave(t - .15) if claw else 0), 5 * math.cos(t * math.tau)))
             keys.append((dur * t, p, (0, 0, -bob * math.cos(2 * t * math.tau) - bob * .6)))
@@ -611,6 +619,9 @@ def body_clips(st):
         up, down = {"arm.R": (-150, 10, 0), "forearm.R": (-60, 0, 0), "spine": (2, 0, -20)}, {"arm.R": (-88, -12, 0), "forearm.R": (4, 0, 0), "spine": (16, 0, 24), "leg.L": (-18, 0, 0), "leg.R": (14, 0, 0)}
     elif k == "stab":
         up, down = {"arm.R": (-20, 26, 0), "forearm.R": (-120, 0, 0), "arm.L": (-60, -6, 0), "spine": (10, 0, -30)}, {"arm.R": (-112, -4, 0), "forearm.R": (-6, 0, 0), "arm.L": (10, -10, 0), "spine": (24, 0, 30), "leg.L": (-30, 0, 0), "shin.L": (26, 0, 0), "leg.R": (18, 0, 0)}
+    if st.get("bare"):
+        up.update(curl(-16))
+        down.update(curl(62))
     if k == "shoot":
         kick = with_(spine=(-7, 0, -3), head=(3, 0, 0))
         c["holding-right-shoot"] = [(0, rest), (2, kick), (5, with_(spine=(-2, 0, 0))), (7, kick), (14, rest)]
@@ -724,6 +735,7 @@ def main():
         bpy.context.view_layer.objects.active = ob
         bpy.ops.export_scene.gltf(filepath=os.path.join(bc.OUT, name + ".glb"), export_format='GLB', use_selection=True,
                                   export_animations=True, export_animation_mode='NLA_TRACKS', export_yup=True, export_vertex_color='ACTIVE')
+        surfaces.finish(os.path.join(bc.OUT, name + ".glb"), "enemies")
         zs = [v.co.z for m in meshes for v in m.data.vertices]
         print("BUILT %-9s tris=%d z=%.2f..%.2f" % (name, sum(len(q.vertices) - 2 for m in meshes for q in m.data.polygons), min(zs), max(zs)))
         built.append(ob)

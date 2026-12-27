@@ -8,6 +8,8 @@ No textures: colour and soft shading are vertex colours. Two materials matter to
 """
 import bpy, bmesh, math, os, sys, random
 from mathutils import Vector, Matrix, noise
+import sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import surfaces
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = sys.argv[sys.argv.index("--") + 1]
@@ -633,6 +635,7 @@ def main():
         bpy.context.view_layer.objects.active = obs[0]
         if name not in MOVED:
             bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, name + ".glb"), export_format='GLB', use_selection=True, export_yup=True, export_vertex_color='ACTIVE')
+            surfaces.finish(os.path.join(OUT, name + ".glb"), "island")
         tris = sum(len(p.vertices) - 2 for o in obs for p in o.data.polygons)
         print("BUILT %-14s %5d tris" % (name, tris))
         big = name.split("_")[0] in ("oak", "pine", "dead", "watchtower")

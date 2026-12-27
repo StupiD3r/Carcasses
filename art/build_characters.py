@@ -8,6 +8,8 @@ mesh ("pack") so it can be hidden. Colour and shading live in vertex colours, no
 import bpy, bmesh, math, os, sys, random
 from mathutils import Vector, Matrix, Quaternion
 from mathutils.bvhtree import BVHTree
+import sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import surfaces
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = sys.argv[sys.argv.index("--") + 1]
@@ -34,6 +36,7 @@ def lerp(a, b, t): return a + (b - a) * t
 
 SH, EL, WR = (.188, .005, 1.445), (.262, .02, 1.17), (.318, -.03, .935)
 HIP, KN, AN = (.088, 0, .93), (.115, -.012, .50), (.135, .012, .10)
+KNUCKLE, TIP, BALL = .834, .800, -.095   # height of the finger joints, and how far forward the toes bend
 
 def along(pts, z):
     for a, b in zip(pts, pts[1:]):
@@ -79,6 +82,31 @@ def w_leg(s):
         k = smooth((KN[2] + .06 - v.z) / .12)
         return {"hips": 1 - h, "leg" + sd(s): h * (1 - k), "shin" + sd(s): h * k}
     return f
+
+
+def refine(ws, p):
+    """Parts are weighted to the big bones; share those out to the small ones by where each point is."""
+    out = {}
+    for b, k in ws.items():
+        side = b[-2:]
+        if b == "spine":
+            up = smooth((p.z - 1.17) / .16)
+            share = {"spine": 1 - up, "chest": up}
+        elif b == "head":
+            up = smooth((p.z - 1.52) / .05)
+            share = {"neck": 1 - up, "head": up}
+        elif b.startswith("forearm"):
+            down = smooth((.955 - p.z) / .04)
+            share = {b: 1 - down, "hand" + side: down}
+        elif b.startswith("shin"):
+            down = smooth((.135 - p.z) / .05)
+            fore = smooth((BALL * HIP[0] / .088 - p.y + .015) / .03)
+            share = {b: 1 - down, "foot" + side: down * (1 - fore), "toes" + side: down * fore}
+        else:
+            share = {b: 1}
+        for n, q in share.items():
+            out[n] = out.get(n, 0) + k * q
+    return out
 
 
 # --- Geometry --------------------------------------------------------------
@@ -334,12 +362,12 @@ def hands(glove, fingers=None, sides=(L, R), skin=SKIN, cuff=True):
     """Relaxed hands; `fingers` is the colour of the finger tips (skin for fingerless gloves)."""
     fingers = fingers or glove
     for s in sides:
-        b = "forearm" + sd(s)
+        b = "hand" + sd(s)
         x, y = arm_at(s, .935)
         kg = "skin" if glove == skin else "cloth"
         kf = "skin" if fingers == skin else kg
         if cuff:
-            loft([(.965, .042, .045, *arm_at(s, .965)), (.93, .038, .043, x, y), (.905, .034, .042, x + .004 * s, y - .004)], glove, b, n=12, step=0, cap=(True, True), kind=kg)
+            loft([(.965, .042, .045, *arm_at(s, .965)), (.93, .038, .043, x, y), (.905, .034, .042, x + .004 * s, y - .004)], glove, "forearm" + sd(s), n=12, step=0, cap=(True, True), kind=kg)
         cx, cy = x + .010 * s, y - .010
         box((.036, .082, .085), (cx, cy, .868), glove, b, top=(1, .82), bevel=.012, segs=2, rot=(8, -8 * s, 0), kind=kg)
         for k in range(4):
@@ -348,12 +376,12 @@ def hands(glove, fingers=None, sides=(L, R), skin=SKIN, cuff=True):
             p0 = Vector((cx + .004 * s, fy, .832))
             p1 = p0 + Vector((-.004 * s, -.004, -ln))
             p2 = p1 + Vector((-.018 * s, -.004, -.026))
-            rod(p0, p1, .0112, .0105, glove, b, 6, kg)
-            rod(p1 + Vector((0, 0, .003)), p2, .0102, .0082, fingers, b, 6, kf)
+            rod(p0, p1, .0112, .0105, glove, "fingers" + sd(s), 6, kg)
+            rod(p1 + Vector((0, 0, .003)), p2, .0102, .0082, fingers, "tips" + sd(s), 6, kf)
         t0 = Vector((cx - .010 * s, cy - .036, .885))
         t1 = t0 + Vector((-.010 * s, -.020, -.032))
-        rod(t0, t1, .0135, .012, glove, b, 6, kg)
-        rod(t1, t1 + Vector((-.004 * s, -.006, -.026)), .0115, .009, fingers, b, 6, kf)
+        rod(t0, t1, .0135, .012, glove, "thumb" + sd(s), 6, kg)
+        rod(t1, t1 + Vector((-.004 * s, -.006, -.026)), .0115, .009, fingers, "thumb" + sd(s), 6, kf)
         if kg == "cloth":
             box((.012, .066, .022), (cx + .018 * s, cy, .846), BLACK, b, bevel=.005, rot=(8, -8 * s, 0))
 
@@ -739,15 +767,25 @@ def rig(name, bones=None):
     else:
         bone("root", (0, 0, 0), (0, 0, .2))
         bone("hips", (0, 0, .95), (0, 0, 1.07), "root")
-        bone("spine", (0, 0, 1.07), (0, 0, 1.45), "hips")
-        bone("head", (0, .005, 1.52), (0, .005, 1.78), "spine")
+        bone("spine", (0, 0, 1.07), (0, 0, 1.25), "hips")
+        bone("chest", (0, 0, 1.25), (0, 0, 1.45), "spine")
+        bone("neck", (0, .005, 1.45), (0, .005, 1.52), "chest")
+        bone("head", (0, .005, 1.52), (0, .005, 1.78), "neck")
         m = lambda p, s: (p[0] * s, p[1], p[2])
         for s in (L, R):
             d = sd(s)
-            bone("arm" + d, m(SH, s), m(EL, s), "spine")
+            bone("arm" + d, m(SH, s), m(EL, s), "chest")
             bone("forearm" + d, m(EL, s), m(WR, s), "arm" + d)
+            x, y = WR[0] + .010, WR[1] - .010
+            bone("hand" + d, m(WR, s), m((x, y, KNUCKLE), s), "forearm" + d)
+            bone("fingers" + d, m((x + .004, y, KNUCKLE), s), m((x, y - .004, TIP), s), "hand" + d)
+            bone("tips" + d, m((x, y - .004, TIP), s), m((x - .018, y - .008, TIP - .026), s), "fingers" + d)
+            bone("thumb" + d, m((x - .010, y - .036, .885), s), m((x - .022, y - .060, .830), s), "hand" + d)
             bone("leg" + d, m(HIP, s), m(KN, s), "hips")
             bone("shin" + d, m(KN, s), m(AN, s), "leg" + d)
+            ball_ = (AN[0], BALL * HIP[0] / .088, .03)
+            bone("foot" + d, m(AN, s), m(ball_, s), "shin" + d)
+            bone("toes" + d, m(ball_, s), m((AN[0], ball_[1] - .09, .03), s), "foot" + d)
     bpy.ops.object.mode_set(mode='OBJECT')
     for pb in ob.pose.bones:
         pb.rotation_mode = 'QUATERNION'
@@ -755,7 +793,7 @@ def rig(name, bones=None):
     for o, w, _ in parts:
         groups = {}
         for v in o.data.vertices:
-            ws = w(v.co) if callable(w) else {w: 1.0}
+            ws = refine(w(v.co) if callable(w) else {w: 1.0}, v.co)
             for b, k in ws.items():
                 if k > .001:
                     if b not in groups:
@@ -815,8 +853,35 @@ def bake_ao(meshes, rays=22, dist=.22):
             col.data[v.index].color = (c[0] * k, c[1] * k, c[2] * k, 1)
 
 
+def settle(r):
+    """Fills in the small joints a pose doesn't mention. The game does the same, in motion.gd."""
+    r = dict(r)
+    fallen = any(r.get("root", (0, 0, 0)))
+    part = lambda b, k: tuple(v * k for v in r.get(b, (0, 0, 0)))
+    if "chest" not in r:       # a back bends all the way up
+        r["chest"], r["spine"] = part("spine", .45), part("spine", .55)
+    if "neck" not in r:
+        r["neck"], r["head"] = part("head", .35), part("head", .65)
+    for s in (".L", ".R"):
+        if "foot" + s not in r:
+            a = r.get("leg" + s, (0, 0, 0))[0] + r.get("shin" + s, (0, 0, 0))[0]
+            turn = 28 if fallen else max(-18, min(26, -.85 * a))   # soles level; the heel comes up behind
+            r["foot" + s] = (turn, 0, 0)
+            r["toes" + s] = (0 if fallen or a + turn > 30 else min(0, -(a + turn)), 0, 0)
+        if "fingers" + s in r:
+            r.setdefault("tips" + s, part("fingers" + s, 1.1))
+            r.setdefault("thumb" + s, part("fingers" + s, .5))
+    return r
+
+
+def curl(k):
+    """Both hands closed by k degrees; less than nothing spreads them."""
+    return {"fingers.L": (0, k, 0), "fingers.R": (0, -k, 0)}
+
+
 def pose(ob, frame, rots, move=(0, 0, 0)):
     """rots: bone -> (x, y, z) degrees about world axes. -x swings a limb forward."""
+    rots = settle(rots)
     for pb in ob.pose.bones:
         rx, ry, rz = rots.get(pb.name, (0, 0, 0))
         q = Quaternion((0, 0, 1), math.radians(rz)) @ Quaternion((0, 1, 0), math.radians(ry)) @ Quaternion((1, 0, 0), math.radians(rx))
@@ -837,28 +902,28 @@ def animate(ob):
             pose(ob, *k)
         return ad.action
     acts = {}
-    rest = {"arm.L": (2, -3, 0), "arm.R": (2, 3, 0), "forearm.L": (-14, 0, 0), "forearm.R": (-14, 0, 0), "spine": (2, 0, 0), "head": (-1, 0, 0)}
-    breath = {"arm.L": (3, -5, 0), "arm.R": (3, 5, 0), "forearm.L": (-18, 0, 0), "forearm.R": (-18, 0, 0), "spine": (3.2, 0, 0), "head": (-3, 0, 5)}
+    rest = {"arm.L": (2, -3, 0), "arm.R": (2, 3, 0), "forearm.L": (-14, 0, 0), "forearm.R": (-14, 0, 0), "spine": (2, 0, 0), "head": (-1, 0, 0), **curl(14)}
+    breath = {"arm.L": (3, -5, 0), "arm.R": (3, 5, 0), "forearm.L": (-18, 0, 0), "forearm.R": (-18, 0, 0), "spine": (3.2, 0, 0), "head": (-3, 0, 5), **curl(22)}
     acts["idle"] = clip("idle", [(0, rest), (32, breath), (64, rest)])
 
     def gait(a, lean, knee, armbend, dur, bob):
         def contact(s):
-            return {"spine": (lean, 0, 7 * s), "head": (-lean * .7, 0, -6 * s), "leg.L": (-a * s, 0, 0), "leg.R": (a * s, 0, 0),
+            return {**curl(18 + armbend * .55), "spine": (lean, 0, 7 * s), "head": (-lean * .7, 0, -6 * s), "leg.L": (-a * s, 0, 0), "leg.R": (a * s, 0, 0),
                     "shin.L": (5 if s > 0 else knee * .5, 0, 0), "shin.R": (5 if s < 0 else knee * .5, 0, 0),
                     "arm.L": (a * .8 * s, -3, 0), "arm.R": (-a * .8 * s, 3, 0), "forearm.L": (-armbend, 0, 0), "forearm.R": (-armbend, 0, 0)}
         def passing(s):
-            return {"spine": (lean, 0, 0), "head": (-lean * .7, 0, 0), "leg.L": (-a * .5 if s > 0 else 2, 0, 0), "leg.R": (-a * .5 if s < 0 else 2, 0, 0),
+            return {**curl(18 + armbend * .55), "spine": (lean, 0, 0), "head": (-lean * .7, 0, 0), "leg.L": (-a * .5 if s > 0 else 2, 0, 0), "leg.R": (-a * .5 if s < 0 else 2, 0, 0),
                     "shin.L": (knee if s > 0 else 3, 0, 0), "shin.R": (knee if s < 0 else 3, 0, 0),
                     "arm.L": (0, -3, 0), "arm.R": (0, 3, 0), "forearm.L": (-armbend, 0, 0), "forearm.R": (-armbend, 0, 0)}
         q = dur // 4
         return [(0, contact(1), (0, 0, -bob * 2)), (q, passing(-1)), (2 * q, contact(-1), (0, 0, -bob * 2)), (3 * q, passing(1)), (4 * q, contact(1), (0, 0, -bob * 2))]
     acts["walk"] = clip("walk", gait(24, 4, 44, 22, 32, .020))
     acts["sprint"] = clip("sprint", gait(42, 14, 84, 80, 20, .035))
-    ready = {"arm.R": (-68, 34, 0), "forearm.R": (-112, 0, 20), "arm.L": (4, -5, 0), "forearm.L": (-22, 0, 0), "spine": (-1, 0, 0), "head": (0, 0, 0)}
+    ready = {**curl(20), "fingers.R": (0, -58, 0), "hand.R": (-12, 0, 0), "arm.R": (-68, 34, 0), "forearm.R": (-112, 0, 20), "arm.L": (4, -5, 0), "forearm.L": (-22, 0, 0), "spine": (-1, 0, 0), "head": (0, 0, 0)}
     nod = {**ready, "head": (12, 0, 0)}
     acts["emote-yes"] = clip("emote-yes", [(0, rest), (9, ready), (15, nod), (20, ready), (26, ready), (36, rest)])
-    acts["attack-melee-right"] = clip("attack-melee-right", [(0, rest), (5, {"arm.R": (-160, 0, 0), "forearm.R": (-50, 0, 0), "spine": (-8, 0, -18), "arm.L": (-25, -8, 0), "forearm.L": (-40, 0, 0)}),
-        (9, {"arm.R": (-40, 0, 0), "forearm.R": (-10, 0, 0), "spine": (16, 0, 22), "arm.L": (25, -8, 0), "forearm.L": (-30, 0, 0), "leg.R": (12, 0, 0), "leg.L": (-16, 0, 0)}), (18, rest)])
+    acts["attack-melee-right"] = clip("attack-melee-right", [(0, rest), (5, {**curl(60), "arm.R": (-160, 0, 0), "forearm.R": (-50, 0, 0), "spine": (-8, 0, -18), "arm.L": (-25, -8, 0), "forearm.L": (-40, 0, 0)}),
+        (9, {**curl(60), "arm.R": (-40, 0, 0), "forearm.R": (-10, 0, 0), "spine": (16, 0, 22), "arm.L": (25, -8, 0), "forearm.L": (-30, 0, 0), "leg.R": (12, 0, 0), "leg.L": (-16, 0, 0)}), (18, rest)])
     flop = {"root": (88, 0, 0), "arm.L": (-15, -50, 0), "arm.R": (-15, 50, 0), "leg.L": (-8, -7, 0), "leg.R": (4, 7, 0), "shin.L": (14, 0, 0), "head": (-6, 0, 24)}
     acts["die"] = clip("die", [(0, rest), (6, {"spine": (-14, 0, 0), "head": (-16, 0, 0), "arm.L": (-40, -30, 0), "arm.R": (-40, 30, 0), "leg.L": (-14, 0, 0), "leg.R": (-14, 0, 0), "shin.L": (34, 0, 0), "shin.R": (34, 0, 0)}, (0, 0, -.03)),
         (18, flop, (0, 0, .15)), (22, {**flop, "root": (86, 0, 0)}, (0, 0, .17)), (26, flop, (0, 0, .15))])
@@ -917,6 +982,7 @@ def main():
         bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, name + ".glb"), export_format='GLB', use_selection=True,
                                   export_animations=True, export_animation_mode='NLA_TRACKS', export_yup=True,
                                   export_vertex_color='ACTIVE')
+        surfaces.finish(os.path.join(OUT, name + ".glb"), "characters")
         tris = sum(len(p.vertices) - 2 for m in meshes for p in m.data.polygons)
         zs = [v.co.z for m in meshes for v in m.data.vertices]
         print("BUILT %s tris=%d height=%.2f..%.2f" % (name, tris, min(zs), max(zs)))

@@ -18,6 +18,7 @@ from mathutils import Vector, Matrix, noise
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_landmarks as L
 from build_island import Shape, col, mix, rnd, OUT, HERE, BARK_GREY, MOSS, TAN
+import surfaces
 
 TRUNK, TRUNK_D = "6B5745", "483A2F"
 CROWN, CROWN_D, CROWN_L, WARM = "5F7238", "34462A", "8A974C", "8C7C3A"
@@ -750,6 +751,7 @@ def main():
             o.select_set(True)
         bpy.context.view_layer.objects.active = obs[0]
         bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, name + ".glb"), export_format='GLB', use_selection=True, export_yup=True, export_vertex_color='ACTIVE')
+        surfaces.finish(os.path.join(OUT, name + ".glb"), "island")
         print("BUILT %-12s %s tris, %.1f high" % (name, " / ".join(str(count(o)) for o in obs), obs[0].dimensions.z))
         turned = sum(1 for p in obs[0].data.polygons if obs[0].data.materials[p.material_index].name == "solid" and sum((obs[0].data.corner_normals[k].vector for k in p.loop_indices), Vector()).dot(p.normal) < 0)
         if turned > 200:

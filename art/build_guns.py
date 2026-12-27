@@ -5,11 +5,14 @@ Writes guns.blend and preview_guns.png next to this file, and one .glb per model
 
 Real-world metres. The barrel points along +Y in Blender (-Z, forward, in Godot) and the origin is
 the top of the pistol grip. Moving parts are separate objects: "mag" and "slide" on the guns,
-"arm_r" and "arm_l" in the arms files. The arms use materials named sleeve and glove so the game
+"arm_r" and "arm_l" in the arms files, each a skeleton with bones upper, fore, hand and a few for every
+finger, resting as they grip. The arms use materials named sleeve and glove so the game
 can tint them to match the chosen character.
 """
 import bpy, bmesh, math, os, sys
 from mathutils import Vector, Matrix
+import sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import surfaces
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = sys.argv[sys.argv.index("--") + 1]
@@ -24,6 +27,8 @@ PALETTE = {  # colour, metallic, roughness
 MATS = {}
 current = None  # bmesh being filled
 used = []
+bones = []      # of the arm being built: [name, head, tail, parent, axis it bends about]
+skin = {}       # which bones each point follows; "hand" if it isn't in here
 
 
 def srgb(c): return c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
@@ -54,6 +59,8 @@ def begin():
     global current
     current = bmesh.new()
     used.clear()
+    bones.clear()
+    skin.clear()
 
 
 def end(name):
@@ -66,13 +73,60 @@ def end(name):
     for p in me.polygons:
         p.use_smooth = True
     me.set_sharp_from_angle(angle=math.radians(32))
-    ob = bpy.data.objects.new(name, me)
+    ob = bpy.data.objects.new(name + "_mesh" if bones else name, me)
     bpy.context.collection.objects.link(ob)
+    if bones:
+        rig(ob, name)
     return ob
 
 
-def add(bm, mat, xf=Matrix()):
-    """Merge a finished part into the current object."""
+def rig(ob, name):
+    """Hang a finished arm on its bones."""
+    arm = bpy.data.objects.new(name, bpy.data.armatures.new(name))
+    bpy.context.collection.objects.link(arm)
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.mode_set(mode='EDIT')
+    for n, a, b, parent, axis in bones:
+        e = arm.data.edit_bones.new(n)
+        e.head, e.tail = a, b
+        e.align_roll(axis)
+    for n, a, b, parent, axis in bones:
+        if parent:
+            arm.data.edit_bones[n].parent = arm.data.edit_bones[parent]
+    bpy.ops.object.mode_set(mode='OBJECT')
+    groups = {b[0]: ob.vertex_groups.new(name=b[0]) for b in bones}
+    for i in range(len(ob.data.vertices)):
+        for b, k in skin.get(i, {"hand": 1}).items():
+            if k > .001:
+                groups[b].add([i], k, 'REPLACE')
+    ob.parent = arm
+    ob.modifiers.new("Armature", 'ARMATURE').object = arm
+
+
+def pick(obs):
+    """Select finished objects for export, with their skeletons."""
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in obs:
+        o.select_set(True)
+        if o.parent:
+            o.parent.select_set(True)
+
+
+def file_away(name, obs, at):
+    """Name exported objects after their model and lay them out in the .blend."""
+    for o in obs:
+        top = o.parent or o
+        if o.parent:
+            o.name = name + "_" + o.name.split(".")[0]
+        top.name = name + "_" + top.name.split(".")[0]
+        top.location += Vector(at)
+
+
+def add(bm, mat, xf=Matrix(), weights=None):
+    """Merge a finished part into the current object. `weights`: bones to follow, for each point."""
+    n0 = len(current.verts)
+    for i, w in enumerate(weights or ()):
+        skin[n0 + i] = w
     if mat not in used:
         used.append(mat)
     idx = used.index(mat)
@@ -268,21 +322,98 @@ def pistol():
 
 # --- First-person arms -----------------------------------------------------
 
-def finger(pts, r=.0092, mat="glove"):
+def smooth(t):
+    t = max(0, min(1, t))
+    return t * t * (3 - 2 * t)
+
+
+def tube(line, radii, weights, mat, n):
+    """Skin round a line of points, closed at both ends."""
+    bm = bmesh.new()
+    rows, ws, side = [], [], None
+    for i, (p, r) in enumerate(zip(line, radii)):
+        d = (line[min(i + 1, len(line) - 1)] - line[max(i - 1, 0)]).normalized()
+        side = d.orthogonal() if side is None else side
+        side = (side - d * side.dot(d)).normalized()
+        up = d.cross(side)
+        rows.append([bm.verts.new(p + (side * math.cos(math.tau * k / n) + up * math.sin(math.tau * k / n)) * r) for k in range(n)])
+        ws += [weights[i]] * n
+    for a, b in zip(rows, rows[1:]):
+        for k in range(n):
+            bm.faces.new((a[k], a[(k + 1) % n], b[(k + 1) % n], b[k]))
+    bm.faces.new(rows[0][::-1])
+    bm.faces.new(rows[-1])
+    bm.verts.index_update()
+    add(bm, mat, weights=ws)
+
+
+def finger(pts, r=.0092, mat="glove", name=None):
+    """A finger through its joints, with a bone between each two. Named f0 (the first finger) to f3, or t."""
+    pts = [Vector(p) for p in pts]
+    at = [0]
     for a, b in zip(pts, pts[1:]):
-        rod(a, b, r, r * .95, mat, 8)
-    for p in pts:
-        ball(p, r, mat, n=1)
+        at.append(at[-1] + (b - a).length)
+    axis = Vector()
+    for a, b, c in zip(pts, pts[1:], pts[2:]):
+        axis += (b - a).cross(c - b)
+    for j, (a, b) in enumerate(zip(pts, pts[1:])):
+        bones.append(["%s_%d" % (name, j), a, b, "%s_%d" % (name, j - 1) if j else "hand", axis.normalized()])
+    count = max(8, round(at[-1] / .0028))
+    line, radii, weights = [], [], []
+    for i in range(count + 1):
+        s = at[-1] * i / count
+        j = min(sum(1 for q in at[1:-1] if s >= q), len(pts) - 2)
+        line.append(pts[j].lerp(pts[j + 1], (s - at[j]) / (at[j + 1] - at[j])))
+        near = min(abs(s - q) for q in at[1:-1])
+        radii.append(r * (1.02 - .12 * s / at[-1] + .09 * math.exp(-(near / .005) ** 2)))   # thicker at the knuckles
+        w = {}
+        for q in range(len(pts) - 1):       # handed over gradually at each joint
+            k = (smooth((s - at[q]) / .010 + .5) if q else 1) * (1 - smooth((s - at[q + 1]) / .010 + .5) if q < len(pts) - 2 else 1)
+            w["%s_%d" % (name, q)] = k
+        weights.append(w)
+    for _ in range(3):
+        line = [line[0]] + [(a + b * 2 + c) / 4 for a, b, c in zip(line, line[1:], line[2:])] + [line[-1]]
+    d = (line[-1] - line[-2]).normalized()
+    for out, k in ((.45, .88), (.75, .62), (.92, .30)):     # a round tip
+        line.append(line[count] + d * r * out)
+        radii.append(radii[count] * k)
+        weights.append(weights[count])
+    tube(line, radii, weights, mat, 12)
 
 
-def forearm(wrist, elbow):
+def forearm(wrist, elbow, upper=(.05, -.36, .02)):
+    """Glove, sleeve and all the way up to the shoulder, in one piece. `upper` leads there from the elbow."""
     w, e = Vector(wrist), Vector(elbow)
-    d = (e - w).normalized()
-    ball(w, .029, "glove", n=2)
-    rod(w - d * .01, w + d * .055, .029, .032, "glove", 14)
-    rod(w + d * .030, w + d * .046, .0335, .0340, "glove_d", 14)
-    rod(w + d * .050, w + d * .072, .0385, .0395, "sleeve", 14)
-    rod(w + d * .070, e, .0365, .0520, "sleeve", 14)
+    u = e + Vector(upper)
+    d, long = (e - w).normalized(), (e - w).length
+    bones.insert(0, ["hand", w, w - d * .07, "fore", UP])
+    bones.insert(0, ["fore", e, w, "upper", UP])
+    bones.insert(0, ["upper", u, e, None, UP])
+    def part(a, b, ra, rb, mat, step=.007):
+        n = max(1, round((b - a) / step))
+        ts = [a + (b - a) * i / n for i in range(n + 1)]
+        tube([w + d * t for t in ts], [ra + (rb - ra) * i / n for i in range(n + 1)], [{"fore": smooth((t + .022) / .050), "hand": 1 - smooth((t + .022) / .050)} for t in ts], mat, 20)
+    part(-.024, -.004, .020, .029, "glove", .005)
+    part(-.006, .055, .029, .032, "glove")
+    part(.030, .046, .0335, .0340, "glove_d")
+    part(.050, .072, .0385, .0395, "sleeve")
+    total = long - .066 + (u - e).length
+    count = round(total / .011)
+    line, radii, weights = [], [], []
+    for i in range(count + 1):
+        s = .066 + total * i / count
+        line.append(w + d * s if s < long else e + (u - e).normalized() * (s - long))
+        t = min(1, (s - .066) / (long - .066)) if s < long else 1 + (s - long) / (total + .066 - long)
+        near = math.exp(-((s - long) / .06) ** 2)       # cloth gathers at the elbow
+        radii.append((.0365 + .0155 * t if t < 1 else .052 + .022 * (t - 1)) + (.0012 + .0022 * near) * math.sin(s * 210 + 2 * math.sin(s * 31)))
+        k = smooth((s - long) / .13 + .5)
+        weights.append({"fore": 1 - k, "upper": k})
+    for _ in range(8):
+        line = [line[0]] + [(a + b * 2 + c) / 4 for a, b, c in zip(line, line[1:], line[2:])] + [line[-1]]
+    tube(line, radii, weights, "sleeve", 22)
+
+
+UP = Vector((0, 0, 1))
 
 
 def right_hand(half=.0145):
@@ -294,9 +425,9 @@ def right_hand(half=.0145):
     box((half + .020, half + .026), (-.046, -.006), (-.056, -.010), "glove_d", .003, (14, 0, 0))
     for i in range(3):
         z, y = -.026 - i * .0185, -.002 - i * .007
-        finger([(h, y - .012, z), (h, y + .012, z), (0, y + .021, z), (-h + .002, y + .004, z)])
-    finger([(h, -.010, -.004), (h, .024, -.004), (.004, .034, -.012)], .0085)
-    finger([(-half + .002, -.054, -.002), (-h, -.024, .000), (-h, .008, -.004)], .0095)
+        finger([(h, y - .012, z), (h, y + .012, z), (0, y + .021, z), (-h + .002, y + .004, z)], name="f%d" % (i + 1))
+    finger([(h, -.010, -.004), (h, .024, -.004), (.004, .034, -.012)], .0085, name="f0")
+    finger([(-half + .002, -.054, -.002), (-h, -.024, .000), (-h, .008, -.004)], .0095, name="t")
     forearm((.026, -.082, -.044), (.150, -.40, -.215))
     return end("arm_r")
 
@@ -307,10 +438,10 @@ def left_hand(hy, hz, hw):
     box((-hw - .010, hw + .006), (hy - .042, hy + .042), (hz - .026, hz - .002), "glove", .010)
     for i in range(4):
         y = hy - .032 + i * .0205
-        finger([(hw - .004, y, hz - .015), (hw + .011, y, hz - .004), (hw + .011, y, hz + .022), (hw + .002, y, hz + .036)])
-    finger([(-hw - .008, hy - .034, hz - .012), (-hw - .011, hy - .006, hz + .010), (-hw - .010, hy + .026, hz + .024)], .0098)
+        finger([(hw - .004, y, hz - .015), (hw + .011, y, hz - .004), (hw + .011, y, hz + .022), (hw + .002, y, hz + .036)], name="f%d" % (3 - i))
+    finger([(-hw - .008, hy - .034, hz - .012), (-hw - .011, hy - .006, hz + .010), (-hw - .010, hy + .026, hz + .024)], .0098, name="t")
     box((-hw * .8, hw * .8), (hy - .034, hy + .026), (hz - .031, hz - .024), "glove_d", .003)
-    forearm((-.030, hy - .066, hz - .034), (-.215, hy - .37, hz - .235))
+    forearm((-.030, hy - .066, hz - .034), (-.215, hy - .37, hz - .235), (-.02, -.36, -.01))
     return end("arm_l")
 
 
@@ -320,9 +451,9 @@ def left_hand_pistol():
     box((-.050, -.026), (-.052, .018), (-.088, -.012), "glove", .010, (10, 0, 0))
     for i in range(4):
         z, y = -.022 - i * .0185, .010 - i * .006
-        finger([(-.040, y, z), (-.026, y + .026, z), (.012, y + .032, z), (.038, y + .012, z)], .0092)
-    finger([(-.034, -.034, -.010), (-.030, .002, .006), (-.024, .036, .010)], .0095)
-    forearm((-.046, -.080, -.066), (-.205, -.39, -.235))
+        finger([(-.040, y, z), (-.026, y + .026, z), (.012, y + .032, z), (.038, y + .012, z)], .0092, name="f%d" % i)
+    finger([(-.034, -.034, -.010), (-.030, .002, .006), (-.024, .036, .010)], .0095, name="t")
+    forearm((-.046, -.080, -.066), (-.205, -.39, -.235), (-.05, -.36, .02))
     return end("arm_l")
 
 
@@ -377,13 +508,11 @@ def main():
     roots = {}
     for name, build in MODELS:
         obs = build()
-        bpy.ops.object.select_all(action='DESELECT')
-        for o in obs:
-            o.select_set(True)
-        bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, name + ".glb"), export_format='GLB', use_selection=True, export_yup=True)
+        pick(obs)
+        bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, name + ".glb"), export_format='GLB', use_selection=True, export_yup=True, export_animations=False)
+        surfaces.finish(os.path.join(OUT, name + ".glb"), "guns")
         print("BUILT", name, sum(len(p.vertices) - 2 for o in obs for p in o.data.polygons), "tris")
-        for o in obs:
-            o.name = name + "_" + o.name.split(".")[0]
+        file_away(name, obs, (0, 0, 0))
         roots[name] = obs
 
     # Lay everything out for the .blend and the preview.
@@ -391,7 +520,7 @@ def main():
              "arms_pistol": (0, .86, .62), "grenade": (0, .72, .16), "ammo_762": (0, .86, .12), "ammo_556": (0, 1.0, .12), "ammo_9": (0, 1.14, .12)}
     for name, obs in roots.items():
         for o in obs:
-            o.location = spots[name]
+            (o.parent or o).location = spots[name]
             if name.startswith("ammo"):
                 o.rotation_euler.z = -math.pi / 2
     sc = bpy.context.scene

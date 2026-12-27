@@ -19,6 +19,7 @@ import build_landmarks as L
 import build_props as P
 from build_landmarks import g, box, plate, rod, pipe, lathe
 from build_island import Shape, col, mix, rnd, worn, material, OUT, HERE, MOSS
+import surfaces
 
 G, H = 2.5, 1.25
 R = G / 16                      # eight logs to a wall
@@ -541,6 +542,7 @@ def main():
             o.select_set(True)
         bpy.context.view_layer.objects.active = obs[0]
         bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, name + ".glb"), export_format='GLB', use_selection=True, export_yup=True, export_vertex_color='ACTIVE')
+        surfaces.finish(os.path.join(OUT, name + ".glb"), "structures")
         print("BUILT %-10s %5d tris" % (name, sum(len(p.vertices) - 2 for o in obs for p in o.data.polygons)))
         made[name] = obs
     # Each piece on its own in a row behind, and a camp made of copies in front.

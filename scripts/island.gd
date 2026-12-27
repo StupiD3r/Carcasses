@@ -28,6 +28,10 @@ const TUFTS_PER_M2 := 2.4
 const GRASS_CHUNK := 16.0
 const LINK_UID := 10000      # numbers for props on the strips between chunks start here
 const FAR_STEP := 5.5        # ground detail when seen from another chunk
+# What's outside your view isn't drawn, but only by the batch: these are how big the squares are.
+const PATCH := 44.0          # ground, plants and litter
+const FAR_PATCH := 110.0     # the trees of other chunks
+const LITTER_SEEN := 95.0    # small things aren't drawn from further off than this
 
 var world: Node3D
 var cell := Vector2i.ZERO
@@ -136,8 +140,8 @@ func apply_graphics() -> void:
 	var g: Dictionary = Settings.look()
 	var reach: float = g["grass"]
 	for mmi in _ground_cover:
-		if mmi.position == Vector3.ZERO:
-			continue  # ferns and flowers
+		if mmi.has_meta("wide"):
+			continue  # plants and litter
 		mmi.visibility_range_end = reach + GRASS_CHUNK * 0.75
 		mmi.multimesh.visible_instance_count = int(mmi.multimesh.instance_count * g["thick"])  # they're in random order
 		var mat: ShaderMaterial = mmi.multimesh.mesh.surface_get_material(0)
@@ -261,17 +265,77 @@ func _paint_terrain() -> void:
 		if i % 32 == 0:
 			await world.rest()
 	terrain_arrays[Mesh.ARRAY_COLOR] = colors
+	var mat := shader_mat("terrain")
+	var wide := roundi(PATCH / STEP)
+	for iz in range(0, grid_n - 1, wide):
+		for ix in range(0, grid_n - 1, wide):
+			var mi := MeshInstance3D.new()
+			mi.mesh = _ground_patch(ix, iz, wide)
+			mi.material_override = mat
+			content.add_child(mi)
+			await world.rest()
+
+
+## One square of the ground, cut out of the whole.
+func _ground_patch(from_x: int, from_z: int, wide: int) -> ArrayMesh:
+	var n := wide + 1
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	for kind in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_COLOR]:
+		var part = terrain_arrays[kind].slice(0, 0)
+		for iz in n:
+			var row := (from_z + iz) * grid_n + from_x
+			part.append_array(terrain_arrays[kind].slice(row, row + n))
+		arrays[kind] = part
+	var index := PackedInt32Array()
+	for iz in wide:
+		for ix in wide:
+			var i := iz * n + ix
+			index.append_array([i, i + 1, i + n, i + 1, i + n + 1, i + n])
+	arrays[Mesh.ARRAY_INDEX] = index
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, terrain_arrays)
-	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
-	mi.material_override = shader_mat("terrain")
-	content.add_child(mi)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+## Many copies of one mesh, batched by square so the squares behind you can be left out.
+func _batch(mesh: Mesh, xforms: Array, patch: float) -> Array[MultiMeshInstance3D]:
+	var squares := {}
+	for xf: Transform3D in xforms:
+		squares.get_or_add(Vector2i(floori((xf.origin.x + SIZE * 0.5) / patch), floori((xf.origin.z + SIZE * 0.5) / patch)), []).append(xf)
+	var out: Array[MultiMeshInstance3D] = []
+	for sq: Vector2i in squares:
+		var mid := Vector3((sq.x + 0.5) * patch - SIZE * 0.5, 0, (sq.y + 0.5) * patch - SIZE * 0.5)
+		mid.y = squares[sq][0].origin.y
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = squares[sq].size()
+		for i in mm.instance_count:
+			mm.set_instance_transform(i, squares[sq][i].translated(-mid))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.position = mid
+		mmi.set_meta("wide", patch)
+		out.append(mmi)
+	return out
+
+
+## Plants and litter on the ground: gone from far off, and cleared along with the grass.
+func _cover(mesh: Mesh, xforms: Array, shadows: bool) -> void:
+	for mmi in _batch(mesh, xforms, PATCH):
+		mmi.visibility_range_end = LITTER_SEEN
+		if not shadows:
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_ground_cover.append(mmi)
+		content.add_child(mmi)
 
 
 static func shader_mat(shader: String) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = load("res://shaders/%s.gdshader" % shader)
+	if shader == "terrain":
+		m.set_shader_parameter("surfaces", Models.surfaces())
 	return m
 
 
@@ -374,7 +438,7 @@ func clear_grass(place: Transform3D, half: float) -> void:
 	var inv := place.affine_inverse()
 	for mmi in _ground_cover:
 		var gap := Vector2(mmi.position.x - place.origin.x, mmi.position.z - place.origin.z)
-		if mmi.position != Vector3.ZERO and maxf(absf(gap.x), absf(gap.y)) > GRASS_CHUNK * 0.5 + half * 1.5:
+		if maxf(absf(gap.x), absf(gap.y)) > mmi.get_meta("wide", GRASS_CHUNK) * 0.5 + half * 1.5:
 			continue
 		for k in mmi.multimesh.instance_count:
 			var xf := mmi.multimesh.get_instance_transform(k)
@@ -715,16 +779,9 @@ func _far_trees() -> void:
 		c.free()
 	for path in by_model:
 		var simple: Array = Models.outline(path)  # [mesh, where it sits on a tree 1 m tall]
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = simple[0]
-		mm.instance_count = by_model[path].size()
-		for i in mm.instance_count:
-			mm.set_instance_transform(i, by_model[path][i] * simple[1])
-		var mmi := MultiMeshInstance3D.new()
-		mmi.multimesh = mm
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		far_look.add_child(mmi)
+		for mmi in _batch(simple[0], by_model[path].map(func(xf: Transform3D) -> Transform3D: return xf * simple[1]), FAR_PATCH):
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			far_look.add_child(mmi)
 
 
 ## Stumps, fallen branches, dry shrubs and loose stones, and driftwood along the shore: how many of
@@ -775,17 +832,9 @@ func _strew(model: String, xforms: Array) -> void:
 		return
 	var src := Models.spawn(DIR + model + ".glb")
 	var mi: MeshInstance3D = src.find_children("*", "MeshInstance3D", true, false)[0]
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = mi.mesh
+	var mesh := mi.mesh
 	src.free()
-	mm.instance_count = xforms.size()
-	for i in xforms.size():
-		mm.set_instance_transform(i, xforms[i])
-	var mmi := MultiMeshInstance3D.new()
-	mmi.multimesh = mm
-	_ground_cover.append(mmi)
-	content.add_child(mmi)
+	_cover(mesh, xforms, true)
 
 
 const DECOR := {
@@ -796,7 +845,7 @@ const DECOR := {
 }
 
 
-## Non-colliding ground clutter, drawn with one MultiMesh per model so it stays cheap.
+## Non-colliding ground clutter, drawn in batches so it stays cheap.
 func _scatter_decor() -> void:
 	for path in DECOR:
 		var cfg: Array = DECOR[path]
@@ -807,9 +856,6 @@ func _scatter_decor() -> void:
 			continue
 		var mesh: Mesh = (mi[0] as MeshInstance3D).mesh
 		src.free()
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = mesh
 		var xforms: Array[Transform3D] = []
 		for i in int(cfg[0]):
 			var p := random_land_point(cfg[1], cfg[2], 0.8)
@@ -819,11 +865,4 @@ func _scatter_decor() -> void:
 			var s: float = cfg[3] * rng.randf_range(0.7, 1.4)
 			var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * s)
 			xforms.append(Transform3D(basis, p - Vector3(0, 0.05, 0)))
-		mm.instance_count = xforms.size()
-		for i in xforms.size():
-			mm.set_instance_transform(i, xforms[i])
-		var mmi := MultiMeshInstance3D.new()
-		mmi.multimesh = mm
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_ground_cover.append(mmi)
-		content.add_child(mmi)
+		_cover(mesh, xforms, false)

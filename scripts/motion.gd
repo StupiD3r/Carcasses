@@ -5,8 +5,10 @@ extends RefCounted
 
 const FPS := 24.0
 const THIGH := 0.43
-const SHIN := 0.50
-const BONES := ["root", "hips", "spine", "head", "arm.L", "forearm.L", "arm.R", "forearm.R", "leg.L", "shin.L", "leg.R", "shin.R"]
+const SHIN := 0.50   # to the sole
+const ANKLE := 0.10  # how high that is off the ground
+const BONES := ["root", "hips", "spine", "chest", "neck", "head", "arm.L", "forearm.L", "hand.L", "fingers.L", "tips.L", "thumb.L",
+	"arm.R", "forearm.R", "hand.R", "fingers.R", "tips.R", "thumb.R", "leg.L", "shin.L", "foot.L", "toes.L", "leg.R", "shin.R", "foot.R", "toes.R"]
 
 ## How each kind carries itself. arms: [arm L, forearm L, arm R, forearm R] at rest, and `reach` when
 ## it's after you. bad: the leg it drags, and how much use that leg still is.
@@ -94,7 +96,7 @@ static func _record(skel: Skeleton3D, at: String, secs: float, pose: Callable, l
 		a.track_set_path(tracks[b], at + ":" + b)
 	for k in n + 1:
 		var t := float(k) / n
-		var p: Dictionary = pose.call(t)
+		var p := _settle(pose.call(t))
 		a.position_track_insert_key(move, t * secs, p.get("move", Vector3.ZERO) + Vector3(0, _sit(p), 0))
 		for b: String in BONES:
 			var bone := skel.find_bone(b)
@@ -102,6 +104,33 @@ static func _record(skel: Skeleton3D, at: String, secs: float, pose: Callable, l
 			var q := whole.inverse() * _turn(p.get(b, Vector3.ZERO)) * whole
 			a.rotation_track_insert_key(tracks[b], t * secs, (skel.get_bone_rest(bone).basis.get_rotation_quaternion() * q).normalized())
 	return a
+
+
+## Fill in the small joints a pose doesn't mention: the back bends all the way up, soles stay level
+## until the heel comes up behind, and fingertips and thumbs close with the fingers.
+static func _settle(p: Dictionary) -> Dictionary:
+	var out := p.duplicate()
+	var fallen := (p.get("root", Vector3.ZERO) as Vector3).length() > 1.0
+	var back: Vector3 = p.get("spine", Vector3.ZERO)
+	var head: Vector3 = p.get("head", Vector3.ZERO)
+	out["spine"] = back * 0.55
+	out["chest"] = back * 0.45
+	out["neck"] = head * 0.35
+	out["head"] = head * 0.65
+	for s: String in ["L", "R"]:
+		var a: float = p.get("leg." + s, Vector3.ZERO).x + p.get("shin." + s, Vector3.ZERO).x
+		var foot := 28.0 if fallen else clampf(-0.85 * a, -18.0, 26.0)
+		out["foot." + s] = Vector3(foot, 0, 0)
+		out["toes." + s] = Vector3(0.0 if fallen or a + foot > 30.0 else minf(0.0, -a - foot), 0, 0)
+		var fingers: Vector3 = p.get("fingers." + s, Vector3.ZERO)
+		out["tips." + s] = fingers * 1.1
+		out["thumb." + s] = fingers * 0.5
+	return out
+
+
+## Hands: how far the wrists droop, and how far each closes in degrees. Less than nothing spreads the fingers.
+static func _hands(droop: float, left: float, right: float) -> Dictionary:
+	return {"hand.L": Vector3(droop, 0, 0), "hand.R": Vector3(droop, 0, 0), "fingers.L": Vector3(0, left, 0), "fingers.R": Vector3(0, -right, 0)}
 
 
 static func _turn(deg: Vector3) -> Quaternion:
@@ -115,9 +144,10 @@ static func _sit(p: Dictionary) -> float:
 		var leg: float = deg_to_rad(p.get("leg." + s, Vector3.ZERO).x)
 		var shin: float = deg_to_rad(p.get("shin." + s, Vector3.ZERO).x)
 		var knee := THIGH * cos(leg)
-		var foot := knee + SHIN * cos(leg + shin)
-		var tip := sin(leg + shin)  # which way the sole is tilted: onto the toe, or the heel
-		down = maxf(down, maxf(foot + maxf(0.15 * tip, -0.05 * tip), knee + 0.06))
+		var sole: float = leg + shin + deg_to_rad(p.get("foot." + s, Vector3.ZERO).x)
+		var foot := knee + (SHIN - ANKLE) * cos(leg + shin) + ANKLE * cos(sole)
+		var tip := sin(sole)  # which way the sole is tilted: onto the ball of the foot, or the heel
+		down = maxf(down, maxf(foot + maxf(0.10 * tip, -0.05 * tip), knee + 0.06))
 	return (down - THIGH - SHIN) * p.get("stand", 1.0)
 
 
@@ -148,8 +178,8 @@ static func _keys(list: Array) -> Array:
 
 
 static func _stood(st: Dictionary, arms := "arms") -> Dictionary:
-	return {"spine": st["spine"], "head": st["head"], "arm.L": st[arms][0], "forearm.L": st[arms][1], "arm.R": st[arms][2], "forearm.R": st[arms][3],
-		"leg.L": Vector3(-7, -3, 0), "shin.L": Vector3(12, 0, 0), "leg.R": Vector3(3, 4, 0), "shin.R": Vector3(6, 0, 0)}
+	return _hands(20.0 if arms == "reach" else 10.0, 30.0, 38.0).merged({"spine": st["spine"], "head": st["head"], "arm.L": st[arms][0], "forearm.L": st[arms][1], "arm.R": st[arms][2], "forearm.R": st[arms][3],
+		"leg.L": Vector3(-7, -3, 0), "shin.L": Vector3(12, 0, 0), "leg.R": Vector3(3, 4, 0), "shin.R": Vector3(6, 0, 0)})
 
 
 static func _with(p: Dictionary, more: Dictionary) -> Dictionary:
@@ -197,6 +227,9 @@ static func _gait(st: Dictionary, reach: float, knee: float, hold: float, secs: 
 			var swing := cos((u - 0.05) * TAU) * (26.0 if fast else (7.0 if hunting else 11.0))
 			p["arm." + s] = arms[i] + Vector3(swing + 5.0 * _wave(2.0 * t + 0.3 * i), 3.0 * _wave(t + 0.2 * i), 0)
 			p["forearm." + s] = arms[i + 1] + Vector3(-absf(swing) * 0.5 + 6.0 * _wave(t + 0.15 + 0.3 * i), 0, 0)
+			# Loose wrists flop a beat behind the arm, and the fingers grasp at the air when it's after you.
+			p["hand." + s] = Vector3((20.0 if hunting else 9.0) - swing * 0.5 + 9.0 * _wave(2.0 * t - 0.12 + 0.3 * i), 0, 0)
+			p["fingers." + s] = Vector3(0, ((26.0 if hunting else 34.0) + (20.0 if hunting else 6.0) * _wave(2.0 * t + 0.35 * i)) * (1.0 if s == "L" else -1.0), 0)
 		# The weight falls onto the bad leg and is hauled off it again.
 		var over := pow(maxf(_wave(t + (0.0 if bad == "R" else 0.5) - 0.5 + 0.08), 0.0), 1.5)
 		var roll: float = st["sway"] * (_wave(t + 0.05) * 0.6 + over * 0.8 * tilt)
@@ -206,7 +239,7 @@ static func _gait(st: Dictionary, reach: float, knee: float, hold: float, secs: 
 		if fast:
 			p["move"] = Vector3(0, 0.05 * absf(_wave(t + 0.1)), 0)
 		return p
-	return [secs, pose, 1.78 * (THIGH + SHIN) * stride / (hold * secs)]  # nearly twice the leg, as the ankle rolls
+	return [secs, pose, 1.9 * (THIGH + SHIN - ANKLE) * stride / (hold * secs)]  # a touch under twice the leg, as the knee gives
 
 
 ## Swaying on the spot, with a twitch now and then.
@@ -223,14 +256,17 @@ static func _idle(st: Dictionary) -> Array:
 			"head": Vector3(-2.0 * b - 6.0 * look, 4.0 * s + 16.0 * twitch, 26.0 * look - 12.0 * twitch),
 			"arm.L": Vector3(4.0 * s + 2.0 * b, -2.0 * b, 0), "arm.R": Vector3(-5.0 * _wave(t + 0.1) - 14.0 * twitch, 2.0 * b, 0),
 			"forearm.L": Vector3(-4.0 * b, 0, 0), "forearm.R": Vector3(5.0 * s - 20.0 * twitch, 0, 0),
+			"hand.L": Vector3(4.0 * _wave(t - 0.1), 0, 0), "hand.R": Vector3(-5.0 * s + 24.0 * twitch, 0, 0),
+			"fingers.L": Vector3(0, 9.0 * _wave(2.0 * t), 0), "fingers.R": Vector3(0, 8.0 * b + 30.0 * twitch, 0),
 			"leg.L": Vector3(-2.0 * s, -2.5 * s, 0), "shin.L": Vector3(4.0 * s, 0, 0), "leg.R": Vector3(2.0 * s, -2.5 * s, 0), "shin.R": Vector3(-4.0 * s, 0, 0)})]
 
 
 ## It has seen you: a jolt upright, then a scream thrown forward.
 static func _alert(st: Dictionary) -> Array:
 	var rest := _stood(st)
-	var up := _with(rest, {"spine": Vector3(-22, 0, 0), "head": Vector3(-14, 0, 0), "arm.L": Vector3(10, -14, 0), "arm.R": Vector3(10, 14, 0), "forearm.L": Vector3(-34, 0, 0), "forearm.R": Vector3(-34, 0, 0)})
-	var howl := _with(rest, {"spine": Vector3(14, 0, 4), "head": Vector3(-20, 0, 0), "arm.L": Vector3(16, -34, 0), "arm.R": Vector3(16, 34, 0), "forearm.L": Vector3(-30, 0, 0), "forearm.R": Vector3(-30, 0, 0),
+	var spread := _hands(-16.0, -14.0, -14.0)
+	var up := _with(rest.merged(spread, true), {"spine": Vector3(-22, 0, 0), "head": Vector3(-14, 0, 0), "arm.L": Vector3(10, -14, 0), "arm.R": Vector3(10, 14, 0), "forearm.L": Vector3(-34, 0, 0), "forearm.R": Vector3(-34, 0, 0)})
+	var howl := _with(rest.merged(_hands(-22.0, 40.0, 40.0), true), {"spine": Vector3(14, 0, 4), "head": Vector3(-20, 0, 0), "arm.L": Vector3(16, -34, 0), "arm.R": Vector3(16, 34, 0), "forearm.L": Vector3(-30, 0, 0), "forearm.R": Vector3(-30, 0, 0),
 		"leg.L": Vector3(-14, 0, 0), "shin.L": Vector3(20, 0, 0), "leg.R": Vector3(8, 0, 0), "shin.R": Vector3(8, 0, 0)})
 	var shake := _with(howl, {"head": Vector3(4, 8, -10), "spine": Vector3(3, 0, -6)})
 	return _keys([[0.0, rest, ""], [0.16, up, "out"], [0.34, howl, "in"], [0.46, shake, ""], [0.58, howl, ""], [0.8, _stood(st, "reach"), ""]])
@@ -243,6 +279,7 @@ static func _attack(st: Dictionary, k: int) -> Array:
 	var a: Dictionary
 	var b: Dictionary
 	var c: Dictionary
+	rest.merge(_hands(14.0, 24.0, 24.0), true)
 	if k == 2:  # both hands: grab and bite
 		a = rest.merged({"spine": Vector3(-10, 0, 0), "head": Vector3(-16, 0, 0), "arm.L": Vector3(-96, -34, 0), "arm.R": Vector3(-96, 34, 0), "forearm.L": Vector3(-34, 0, 0), "forearm.R": Vector3(-34, 0, 0)}, true)
 		b = rest.merged(step, true).merged({"spine": Vector3(36, 0, 0), "head": Vector3(-30, 0, 0), "arm.L": Vector3(-104, 10, 0), "arm.R": Vector3(-104, -10, 0), "forearm.L": Vector3(-14, 0, 0), "forearm.R": Vector3(-14, 0, 0)}, true)
@@ -254,6 +291,9 @@ static func _attack(st: Dictionary, k: int) -> Array:
 		a = rest.merged({"spine": Vector3(-4, 6 * m, -34 * m), "head": Vector3(-8, 0, 24 * m), "arm." + near: Vector3(-128, 42 * m, 0), "forearm." + near: Vector3(-62, 0, 0), "arm." + off: Vector3(-38, -10 * m, 0), "forearm." + off: Vector3(-46, 0, 0)}, true)
 		b = rest.merged(step, true).merged({"spine": Vector3(27, -6 * m, 30 * m), "head": Vector3(-20, 0, -20 * m), "arm." + near: Vector3(-82, -22 * m, 0), "forearm." + near: Vector3(-10, 0, 0), "arm." + off: Vector3(10, -24 * m, 0), "forearm." + off: Vector3(-34, 0, 0)}, true)
 		c = b.merged({"spine": Vector3(34, -8 * m, 42 * m), "arm." + near: Vector3(-36, -34 * m, 0), "forearm." + near: Vector3(-18, 0, 0)}, true)
+	a.merge(_hands(-24.0, -16.0, -16.0), true)  # claws spread and cocked back, raking down, then shut on whatever they caught
+	b.merge(_hands(12.0, 18.0, 18.0), true)
+	c.merge(_hands(26.0, 62.0, 62.0), true)
 	return _keys([[0.0, rest, ""], [0.19, a, "out"], [0.23, a, ""], [0.34, b, "in"], [0.5, c, "out"], [0.85, rest, ""]])
 
 
@@ -267,7 +307,7 @@ static func _stagger(st: Dictionary) -> Array:
 ## Falling the way the blow sent it.
 static func _death(st: Dictionary, way: String) -> Array:
 	var rest := _stood(st, "reach")
-	var limp := {"stand": 0.0, "spine": Vector3(2, 0, 0)}
+	var limp := _hands(16.0, 40.0, 26.0).merged({"stand": 0.0, "spine": Vector3(2, 0, 0)})
 	match way:
 		"back":
 			var hit := _with(rest, {"spine": Vector3(-36, 0, 10), "head": Vector3(-26, 0, 0), "arm.L": Vector3(-20, -34, 0), "arm.R": Vector3(-10, 38, 0), "leg.L": Vector3(-16, 0, 0), "shin.L": Vector3(18, 0, 0), "leg.R": Vector3(16, 0, 0), "shin.R": Vector3(20, 0, 0)})

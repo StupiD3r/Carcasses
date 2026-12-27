@@ -215,7 +215,7 @@ func _string_bow(holder: Node3D, tier: int) -> void:
 	var bow := Models.spawn("%sbow_%d.glb" % [ITEMS, tier])
 	bow.find_child("string", true, false).visible = false  # the straight one is for the icon
 	holder.add_child(bow)
-	bow_rig = {"hand": _add_arms(holder, "arms_bow").find_child("arm_r", true, false), "arrow": Models.spawn(ITEMS + "arrow.glb"), "strings": []}
+	bow_rig = {"hand": hand.Arm.new(_add_arms(holder, "arms_bow").find_child("arm_r", true, false)), "arrow": Models.spawn(ITEMS + "arrow.glb"), "strings": []}
 	holder.add_child(bow_rig["arrow"])
 	for i in 2:
 		var s := MeshInstance3D.new()
@@ -232,7 +232,9 @@ func _pose_bow() -> void:
 	if bow_rig.is_empty():
 		return
 	var nock := Vector3(0, 0, 0.15 + 0.25 * charge)
-	bow_rig["hand"].position = nock
+	var arm: RefCounted = bow_rig["hand"]
+	arm.reach(Transform3D(Basis.IDENTITY, nock), arm.shoulder + Vector3(0, 0, 0.25))
+	arm.open_hand(clampf(attack_cd * 3.0, 0.0, 0.9), 0.5)  # let go, then hook the string again
 	bow_rig["arrow"].position = nock + Vector3(0, 0, -0.35)
 	bow_rig["arrow"].visible = attack_cd <= 0.0
 	for i in 2:

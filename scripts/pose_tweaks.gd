@@ -6,6 +6,7 @@ var _look := Vector2.ZERO
 var jolt := Vector3.ZERO        # forward tip, sideways tip and twist
 var _spin := Vector3.ZERO
 var spine := -1
+var chest := -1
 var head := -1
 
 
@@ -20,8 +21,9 @@ func _process_modification_with_delta(delta: float) -> void:
 		return
 	if spine < 0:
 		spine = s.find_bone("spine")
+		chest = s.find_bone("chest")
 		head = s.find_bone("head")
-		if spine < 0 or head < 0:
+		if spine < 0 or chest < 0 or head < 0:
 			active = false
 			return
 	delta = minf(delta, 0.033)
@@ -29,7 +31,8 @@ func _process_modification_with_delta(delta: float) -> void:
 	_spin += (-jolt * 190.0 - _spin * 15.0) * delta  # a stiff spring, soon still
 	jolt += _spin * delta
 	if jolt.length_squared() > 0.00001:
-		_add(s, spine, Basis.from_euler(Vector3(jolt.x, jolt.z, jolt.y)))
+		for bone in [spine, chest]:
+			_add(s, bone, Basis.from_euler(Vector3(jolt.x, jolt.z, jolt.y) * 0.5))
 		_add(s, head, Basis.from_euler(Vector3(jolt.x, jolt.z, jolt.y) * 0.8))
 	if _look.length_squared() > 0.0001:
 		_add(s, head, Basis.from_euler(Vector3(_look.y, _look.x, 0.0)))

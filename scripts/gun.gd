@@ -2,6 +2,7 @@ extends Node3D
 ## The gun in the player's hands: firing, aiming, recoil, reloading and how it all looks.
 ## Lives under the camera. Each gun's numbers are in item_data.gd under "gun".
 
+const Arm = preload("res://scripts/arm.gd")
 const RANGE := 150.0
 const LONG_MAG := 1.42       # how much longer an extended magazine is
 const CAN_LENGTH := 0.19     # how far a suppressor sticks out
@@ -30,8 +31,8 @@ var _wall := 0.0
 var _root: Node3D
 var _mag: Node3D
 var _slide_node: Node3D
-var _arm_l: Node3D
-var _arm_r: Node3D
+var _arm_l: Arm
+var _arm_r: Arm
 var _mag_top := Vector3.ZERO  # where the magazine meets the gun
 var _dry := false            # reloading from empty, so it needs racking too
 var _flash: Node3D
@@ -70,8 +71,8 @@ func _build() -> void:
 	_slide_node = body.find_child("slide", true, false)
 	var arms := Models.spawn(stats["arms"])
 	_root.add_child(arms)
-	_arm_l = arms.find_child("arm_l", true, false)
-	_arm_r = arms.find_child("arm_r", true, false)
+	_arm_l = Arm.new(arms.find_child("arm_l", true, false))
+	_arm_r = Arm.new(arms.find_child("arm_r", true, false))
 	if _mag is MeshInstance3D:
 		var box: AABB = _mag.get_aabb()
 		_mag_top = Vector3(0, box.end.y, box.get_center().z)
@@ -161,7 +162,7 @@ func tint_sleeves(arms: Node) -> void:
 			var m = mi.mesh.surface_get_material(i)
 			if m and m.resource_name == "sleeve":
 				var mine = m.duplicate()
-				mine.albedo_color = sleeve
+				Models.tint(mine, sleeve)
 				mi.set_surface_override_material(i, mine)
 
 
@@ -357,16 +358,26 @@ func _pose(delta: float) -> void:
 	rot.x += _wall * 0.55 * (1.0 - k)
 
 	tilt = 0.0
+	var fist_l := Transform3D.IDENTITY
+	var fist_r := Transform3D.IDENTITY
 	if reload_t >= 0.0:
 		var move := _pose_reload()
 		pos += move[0]
 		rot += move[1]
+		fist_l = move[2]
+		fist_r = move[3]
 	else:
-		for part in [_mag, _arm_l, _arm_r]:
-			if part:
-				part.transform = Transform3D.IDENTITY
+		if _mag:
+			_mag.transform = Transform3D.IDENTITY
+		_arm_l.open_hand(0.0)
+		_arm_r.open_hand(0.0)
+		_arm_r.open("f0", -0.35 * _slide)  # the trigger finger
 	_root.position = pos
 	_root.rotation = rot
+	# The shoulders stay with you, wherever the gun goes.
+	var back := _root.transform.affine_inverse()
+	_arm_l.reach(fist_l, back * (stats["hip"] + _arm_l.shoulder))
+	_arm_r.reach(fist_r, back * (stats["hip"] + _arm_r.shoulder))
 	_root.visible = not scoped()
 	if _slide_node:
 		# A pistol's slide stays back once it's empty.
@@ -385,8 +396,8 @@ func _jolt(p: float, at: float) -> float:
 	return exp(-t * 13.0) * sin(t * 42.0) if t > 0.0 else 0.0
 
 
-## Roll the gun over, swap the magazine and, if it ran dry, rack it. Places the hands and magazine,
-## and returns how far the whole gun moves and turns.
+## Roll the gun over, swap the magazine and, if it ran dry, rack it. Places the magazine and fingers,
+## and returns how far the whole gun moves and turns, and where the left and right hands go.
 func _pose_reload() -> Array:
 	var p := _stage()
 	var pistol := _slide_node != null
@@ -421,15 +432,21 @@ func _pose_reload() -> Array:
 	var swing := Transform3D(Basis(Vector3.RIGHT, rock), _mag_top - Basis(Vector3.RIGHT, rock) * _mag_top)
 	if _mag:
 		_mag.transform = Transform3D(Basis.IDENTITY, off) * swing
-	if _arm_l:
-		var palm := Transform3D.IDENTITY if pistol else swing
-		_arm_l.transform = Transform3D(Basis.IDENTITY, hand) * Transform3D.IDENTITY.interpolate_with(palm, reach) \
-				* Transform3D(Basis.IDENTITY, (stats["to_mag"] as Vector3) * reach)
+	var palm := Transform3D.IDENTITY if pistol else swing
+	var left := Transform3D(Basis.IDENTITY, hand) * Transform3D.IDENTITY.interpolate_with(palm, reach) \
+			* Transform3D(Basis.IDENTITY, (stats["to_mag"] as Vector3) * reach)
+	# It lets go of the gun, closes on the magazine, and lets go of that once it's home.
+	_arm_l.open_hand(0.9 * _hump(p, 0.01, 0.06, 0.12, 0.16) + 0.9 * _hump(p, 0.575, 0.61, 0.66, 0.71), 0.6)
 
 	# The right hand leaves the grip to haul the bolt back and let it fly.
 	var haul := _hump(p, 0.735, 0.785, 0.80, 0.825) if rack else 0.0
-	if _arm_r:
-		_arm_r.position = (stats["to_bolt"] as Vector3) * _hump(p, 0.62, 0.72, 0.84, 0.94) + Vector3(0, 0, 0.075) * haul if rack else Vector3.ZERO
+	var right := Vector3.ZERO
+	if rack:
+		right = (stats["to_bolt"] as Vector3) * _hump(p, 0.62, 0.72, 0.84, 0.94) + Vector3(0, 0, 0.075) * haul
+		_arm_r.open_hand(0.8 * _hump(p, 0.60, 0.65, 0.70, 0.735) + 0.8 * _hump(p, 0.80, 0.825, 0.90, 0.95), 0.6)
+	else:
+		_arm_r.open_hand(0.0)
+	_arm_r.open("f0", 0.7 * _hump(p, 0.0, 0.06, 0.92, 1.0))  # off the trigger while the gun's open
 
 	var shove := _jolt(p, 0.57)
 	var clack := _jolt(p, 0.80) if _dry else 0.0
@@ -439,4 +456,5 @@ func _pose_reload() -> Array:
 		Vector3(-0.035, 0.035, 0.01) * over + Vector3(-0.05, 0.03, 0.03) * back
 			+ Vector3(0, 0.020 * shove - 0.012 * tug, 0.020 * haul - 0.018 * clack),
 		Vector3(0.26, 0.16, -0.46) * over + Vector3(0.12, 0.10, 0.34) * back
-			+ Vector3(0.07 * shove - 0.04 * tug + 0.05 * haul - 0.06 * clack, 0, -0.05 * shove)]
+			+ Vector3(0.07 * shove - 0.04 * tug + 0.05 * haul - 0.06 * clack, 0, -0.05 * shove),
+		left, Transform3D(Basis.IDENTITY, right)]
