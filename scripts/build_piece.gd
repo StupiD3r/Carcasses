@@ -80,7 +80,6 @@ var tick := 0.0
 var posts: Array[Node3D] = [] # the uprights at its ends, which it may share with its neighbours
 
 static var HURT: Array[StandardMaterial3D] = []
-static var _apart := {}       # kind -> its model taken apart: the posts, and the rest
 
 
 ## The door leaf is its own body so it can swing; everything else about it is the doorway's.
@@ -114,12 +113,15 @@ func _ready() -> void:
 	visual = Models.spawn(model_path(id))
 	add_child(visual)
 	_find_posts()
+	Models.light_shadow(visual, model_path(id))
 	for s in shapes(id):
 		add_child(s)
 	match id:
 		"floor":
 			if grounded:
-				visual.add_child(Models.spawn(DIR + "legs.glb"))
+				var legs := Models.spawn(DIR + "legs.glb")
+				Models.light_shadow(legs, DIR + "legs.glb")
+				visual.add_child(legs)
 		"doorway": _hang_door()
 		"campfire": _light_fire()
 		"chest": grid = Game.InvGrid.new(8, 6)
@@ -151,7 +153,7 @@ func middle() -> Vector3:
 const POSTS_FIRST := ["pillar", "wall", "window", "doorway", "gable"]  # whose post is kept where several meet
 
 ## Walls that meet each bring a post for the same corner. Two in one place flicker as they fight to be
-## seen, so they come off the wall, to be shown one at a time.
+## seen, so they are parts of their own, to be shown one at a time.
 func _find_posts() -> void:
 	if not id in POSTS_FIRST:
 		return
@@ -159,21 +161,9 @@ func _find_posts() -> void:
 		visual.position.y = -0.02
 		posts.append(visual)
 		return
-	var whole: MeshInstance3D = visual.find_children("*", "MeshInstance3D", true, false)[0]
-	if not _apart.has(id):
-		_apart[id] = Models.take_apart(whole.mesh, func(box: AABB) -> int:
-			var x := box.get_center().x
-			var upright := box.size.y > G * 0.9 and box.size.x < 0.4 and absf(absf(x) - H) < 0.1
-			return int(signf(x)) if upright else 0)
-	for side: int in _apart[id]:
-		if side == 0:
-			whole.mesh = _apart[id][0]
-			continue
-		var post := MeshInstance3D.new()
-		post.mesh = _apart[id][side]
+	for post: MeshInstance3D in visual.find_children("post_*", "MeshInstance3D", true, false):
 		post.position.y = -0.02  # so its top isn't level with a floor above
-		post.set_meta("x", side * H)
-		visual.add_child(post)
+		post.set_meta("x", -H if post.name == "post_l" else H)
 		posts.append(post)
 
 
@@ -378,7 +368,9 @@ func _hang_door() -> void:
 	leaf.collision_layer = LAYER
 	leaf.collision_mask = 0
 	leaf.position = Vector3(-0.62, 0, 0)
-	leaf.add_child(Models.spawn(DIR + "door.glb"))
+	var planks := Models.spawn(DIR + "door.glb")
+	Models.light_shadow(planks, DIR + "door.glb")
+	leaf.add_child(planks)
 	var col := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
 	shape.size = Vector3(1.24, 2.12, 0.12)

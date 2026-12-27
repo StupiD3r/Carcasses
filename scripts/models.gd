@@ -139,6 +139,23 @@ func set_tree_range(part: GeometryInstance3D) -> void:
 			part.visibility_range_begin = simple
 
 
+## Let a plain stand-in, from shapes/ beside the model, cast the shadow. Shadows are drawn several times
+## over and don't show fine detail, so this saves a lot. The model itself also thins out sooner.
+func light_shadow(node: Node3D, path: String) -> void:
+	var plain := path.get_base_dir() + "/shapes/" + path.get_file()
+	if not ResourceLoader.exists(plain):
+		return
+	for mi: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.lod_bias = BUILT_DETAIL
+	var shade := spawn(plain)
+	for mi: MeshInstance3D in shade.find_children("*", "MeshInstance3D", true, false):
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	node.add_child(shade)
+
+
+const BUILT_DETAIL := 0.35  # how eagerly things you build keep their fine detail as you step back; 1 is Godot's own
+
 var _outlines := {}
 
 ## A tree for the horizon, as [mesh, where it sits on a tree 1 m tall]: the simple copy, if it has one.

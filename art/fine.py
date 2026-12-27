@@ -18,7 +18,7 @@ SOFT = {"93805A", "7A6C4C", "9A875C", "565B43", "6B6350"}
 STEP, TOTAL, DRY = .01, 0, False
 
 # What a piece is made of goes out in the colours' fourth number, for surfaces.py to read and wipe.
-KINDS = {"plain": 0, "bark": 1, "wood": 2, "stone": 3, "metal": 4, "cloth": 5, "skin": 6, "leather": 7}
+KINDS = {"plain": 0, "bark": 1, "wood": 2, "stone": 3, "metal": 4, "cloth": 5, "skin": 6, "leather": 7, "ground": 8}
 
 
 class Fine(Shape):
@@ -36,13 +36,13 @@ class Fine(Shape):
         return "wood" if c in WOOD else "metal" if c in BARE else "cloth" if c in SOFT else self.painted
 
     def mesh(self, p, t, paint, tone=None, bare=None, mat="solid", kind="metal"):
-        """tone: a shade for each corner. bare: (colour, how much of it shows through) where paint is gone."""
+        """paint: a function of place and direction, or a colour for each corner. tone: a shade for each corner. bare: (colour, how much of it shows through) where paint is gone."""
         global TOTAL
         TOTAL += len(t)
         if DRY:
             return
         n = facing(p, t)
-        c = np.array([paint(Vector(a), Vector(b)) for a, b in zip(p.tolist(), n.tolist())], float).reshape(-1, 3)
+        c = paint if isinstance(paint, np.ndarray) else np.array([paint(Vector(a), Vector(b)) for a, b in zip(p.tolist(), n.tolist())], float).reshape(-1, 3)
         if bare is not None:
             k = np.clip(bare[1], 0, 1)[:, None]
             c = c * (1 - k) + np.array(col(bare[0])) * k
@@ -134,8 +134,8 @@ def lines(size, gap, r):
     return np.concatenate([[-h, -h + .35 * r], np.linspace(-h + r, h - r, n + 1), [h - .35 * r, h]])
 
 
-def slab(s, dims, frame, c, paint, bevel=0.0, kind=None):
-    """A board: dims along the three axes of `frame`, a 4x4 matrix."""
+def slab(s, dims, frame, c, paint, bevel=0.0, kind=None, warp=None):
+    """A board: dims along the three axes of `frame`, a 4x4 matrix. warp(points) bends the result."""
     kind = kind or s.under(c)
     dims = np.array(dims, float)
     seed, thin = s.mark(), dims.min()
@@ -175,7 +175,8 @@ def slab(s, dims, frame, c, paint, bevel=0.0, kind=None):
         p = p - d * np.minimum(into, thin * .22)[:, None]
         bare = showing(s, c, kind, gone)
     m = np.array(frame)
-    s.mesh(p @ m[:3, :3].T + m[:3, 3], t, paint, tone, bare, kind="metal" if flat else kind)
+    p = p @ m[:3, :3].T + m[:3, 3]
+    s.mesh(warp(p) if warp else p, t, paint, tone, bare, kind="metal" if flat else kind)
 
 
 def box(s, size, at, c, rot=(0, 0, 0), bevel=.012, paint=None, kind=None):

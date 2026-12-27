@@ -80,11 +80,13 @@ def loose_parts(pos, tri):
         label = new
 
 
-def grain(p):
-    """Axes for a part, the third along its length. Roundish parts stand upright."""
-    c = p - p.mean(0)
-    size, axes = np.linalg.eigh(c.T @ c / len(c))
-    if size[2] > 3.0 * max(size[1], 1e-12):
+def grain(p, w=None, clear=3.0):
+    """Axes for a part, the third along its length. Roundish parts stand upright: those not `clear` times
+    longer than wide, squared. w: how much each corner counts."""
+    w = np.full(len(p), 1 / len(p)) if w is None else w / max(w.sum(), 1e-12)
+    c = p - w @ p
+    size, axes = np.linalg.eigh((c * w[:, None]).T @ c)
+    if size[2] > clear * max(size[1], 1e-12):
         z = axes[:, 2] * (1 if axes[np.abs(axes[:, 2]).argmax(), 2] > 0 else -1)
         y = axes[:, 1]
         return np.stack([np.cross(y, z), y, z])
@@ -98,13 +100,18 @@ def place(pos, tri, colour, folder, model, mat, told=None):
         out[:, :3] = pos @ upright.T
         out[:, 3] = NAMED.get(mat, PLAIN)
         return out
-    part = loose_parts(pos, tri)
+    if told is None:
+        part = loose_parts(pos, tri)
+    else:   # finely made pieces share their corners already, and lie so close that some would be taken for one
+        part = loose_parts(np.repeat(np.arange(len(pos), dtype=float)[:, None], 3, 1), tri)
+        area = np.linalg.norm(np.cross(pos[tri[:, 1]] - pos[tri[:, 0]], pos[tri[:, 2]] - pos[tri[:, 0]]), axis=1)
+        weight = np.bincount(tri.ravel(), np.repeat(area, 3), len(pos))
     order = np.argsort(part, kind="stable")
     cuts = np.flatnonzero(np.diff(part[order])) + 1
     for i, who in enumerate(np.split(order, cuts)):
         p = pos[who]
         kind = told[who[0]] if told is not None else surface_of(folder, model, mat, colour[who].mean(0) if colour is not None else np.zeros(3))
-        axes = grain(p) if kind in (BARK, WOOD, METAL) else upright
+        axes = upright if kind not in (BARK, WOOD, METAL) else grain(p) if told is None else grain(p, weight[who], 1.25)
         shift = np.array([(i * .618) % 1, (i * .414) % 1, (i * .732) % 1]) * 3.0   # so no two planks match
         out[who, :3] = (p - p.mean(0)) @ axes.T + shift
         out[who, 3] = kind
