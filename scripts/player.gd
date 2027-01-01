@@ -17,6 +17,7 @@ const DASH_SPEED := 24.0
 const DASH_TIME := 0.18
 const DASH_COOLDOWN := 1.1
 const DASH_STAMINA := 20.0
+const SWING_STAMINA := 8.0  # Survival: what a blow in a fight takes out of you
 const IFRAMES := 0.35
 const BASE_FOV := 80.0
 const BOW_CHARGE := 0.55
@@ -38,6 +39,7 @@ var hand: Swing
 var health := 100.0
 var stamina := 100.0
 var stamina_delay := 0.0
+var spent := false          # too worn out to put any weight behind this swing
 var air_jumps_left := 0
 var attack_cd := 0.0
 var dash_cd := 0.0
@@ -589,8 +591,19 @@ func _melee_damage() -> float:
 	return Game.SWORD_DAMAGE[Game.tool_tier("sword")]
 
 
+## Chopping and mining, which don't tire you.
+func _at_work() -> bool:
+	return aim_target and is_instance_valid(aim_target) and aim_target.has_method("harvest")
+
+
 func _swing() -> void:
 	attack_cd = SWING_TIME / Game.attack_speed_mult()
+	var was := spent
+	spent = Game.survival() and stamina < SWING_STAMINA and not _at_work()
+	if spent:
+		attack_cd *= 1.7
+		if not was:
+			Game.say("You're worn out. Back off and catch your breath.", Color(1, 0.75, 0.45))
 	swing_left = attack_cd * Swing.LANDS
 	if weapon == "tool":
 		hand.start(tool_out, attack_cd)
@@ -617,7 +630,7 @@ func _land_swing() -> void:
 		var flat_to := Vector3(to.x, 0, to.z)
 		if flat_to.length() > 0.6 and flat_to.normalized().dot(flat_fwd) < CLEAVE_ANGLE:
 			continue
-		var dmg: float = _melee_damage() * Game.damage_mult() * Game.combo_damage_mult()
+		var dmg: float = _melee_damage() * Game.damage_mult() * Game.combo_damage_mult() * (0.5 if spent else 1.0)
 		var crit := randf() < Game.crit_chance()
 		if crit:
 			dmg *= 2.0
@@ -629,13 +642,16 @@ func _land_swing() -> void:
 		Game.on_enemy_hit(e, dmg)
 		heal(Game.lifesteal())
 		hit_any = true
+	if Game.survival() and (hit_any or not _at_work()):
+		stamina = maxf(stamina - SWING_STAMINA, 0.0)
+		stamina_delay = 0.8
 	if hit_any:
 		Game.noise(origin, 8.0)
 		Fx.hitstop(0.07 if any_crit else 0.04)
 		Fx.shake(0.45 if any_crit else 0.25)
 		return
 
-	if aim_target and is_instance_valid(aim_target) and aim_target.has_method("harvest"):
+	if _at_work():
 		hand.bite()
 		if _needs_tool_out():
 			Game.say("Press 4 for your %s" % Game.TOOL_NAMES[_tool_for(aim_target)].to_lower(), Color(1, 0.85, 0.6))

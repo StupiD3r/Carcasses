@@ -6,6 +6,7 @@ var volume := 0.8        # 0..1
 var mouse := 1.0         # look speed multiplier
 var fullscreen := false
 var graphics := "medium" # one of GRAPHICS
+var best_day := 0        # the longest you've lasted in Survival
 
 signal graphics_changed
 
@@ -31,6 +32,7 @@ func load_file() -> void:
 		volume = clampf(f.get_value("options", "volume", volume), 0.0, 1.0)
 		mouse = clampf(f.get_value("options", "mouse", mouse), 0.2, 3.0)
 		fullscreen = f.get_value("options", "fullscreen", fullscreen)
+		best_day = f.get_value("records", "best_day", best_day)
 		var g = f.get_value("options", "graphics", graphics)
 		if GRAPHICS.has(g):
 			graphics = g
@@ -44,7 +46,18 @@ func save_file() -> void:
 	f.set_value("options", "mouse", mouse)
 	f.set_value("options", "fullscreen", fullscreen)
 	f.set_value("options", "graphics", graphics)
+	f.set_value("records", "best_day", best_day)
 	f.save(path)
+
+
+## A Survival run ended, or reached its rescue, on this day. Returns what to say about it.
+func record(day: int) -> String:
+	var old := best_day
+	if day > old:
+		best_day = day
+		save_file()
+		return "A new best!" if old > 0 else ""
+	return "Your best: day %d" % old
 
 
 func look() -> Dictionary:

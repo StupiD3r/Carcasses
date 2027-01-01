@@ -44,7 +44,7 @@ static func _build() -> Dictionary:
 		"fish_cooked": {"name": "Grilled Fish", "size": Vector2i(2, 1), "stack": 3, "weight": 0.4, "color": C_FOOD,
 			"model": ITEMS + "fish_cooked.tscn", "yaw": 0, "rot": Vector3(0.1, 0, 0), "use": {}, "eat": {"food": 45.0}, "desc": "Cooked at a campfire."},
 		"stew": {"name": "Fish Stew", "size": Vector2i(1, 1), "stack": 2, "weight": 0.7, "color": C_FOOD,
-			"model": ITEMS + "stew.tscn", "yaw": 0, "rot": Vector3(0.6, 0, 0), "use": {}, "eat": {"food": 70.0, "water": 30.0, "health": 10.0}, "desc": "A proper meal, cooked at a campfire."},
+			"model": ITEMS + "stew.tscn", "yaw": 0, "rot": Vector3(0.6, 0, 0), "use": {}, "eat": {"food": 80.0, "water": 50.0, "health": 10.0}, "desc": "A proper meal, cooked at a campfire."},
 		"cap": {"name": "Fur Cap", "size": Vector2i(2, 2), "weight": 1.0, "color": C_MAT, "slot": "head", "armor": 0.05,
 			"model": ITEMS + "cap.glb", "yaw": 0, "rot": Vector3(0.12, 0.5, 0), "desc": "5% less damage taken."},
 		"helmet": {"name": "Iron Helmet", "size": Vector2i(2, 2), "weight": 2.5, "color": C_GEAR, "slot": "head", "armor": 0.1,
@@ -135,7 +135,7 @@ const LOOT := [
 	["berry", 8, 2, 5], ["fish", 8, 1, 2], ["tonic", 5, 1, 1], ["grog", 4, 1, 1],
 	["ammo_9", 10, 10, 24], ["ammo_762", 8, 8, 22], ["ammo_556", 8, 10, 24], ["grenade", 4, 1, 2],
 ]
-const LOOT_SURVIVAL := [["water", 18, 1, 3], ["fish", 12, 1, 3], ["berry", 6, 3, 6]]  # on top of LOOT, in Survival
+const LOOT_SURVIVAL := [["water", 12, 1, 2], ["fish", 6, 1, 2], ["berry", 6, 3, 6]]  # on top of LOOT, in Survival
 const LOOT_GEAR := [
 	["cap", 5], ["hide", 5], ["rig", 5], ["hiker", 3], ["helmet", 2], ["plate", 1], ["expedition", 1],
 	["sword_1", 3], ["bow_1", 3], ["pickaxe_1", 3], ["sword_2", 2], ["bow_2", 2], ["pickaxe_2", 2],

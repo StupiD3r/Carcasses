@@ -27,6 +27,7 @@ const CAMP_CLEAR := 10.0     # trees and rocks stay this far from a camp
 const TUFTS_PER_M2 := 2.4
 const GRASS_CHUNK := 16.0
 const LINK_UID := 10000      # numbers for props on the strips between chunks start here
+const RESTOCK := 0.08        # chance each morning that a place you've searched has something new
 const FAR_STEP := 5.5        # ground detail when seen from another chunk
 # What's outside your view isn't drawn, but only by the batch: these are how big the squares are.
 const PATCH := 44.0          # ground, plants and litter
@@ -535,15 +536,17 @@ func _to_survival() -> void:
 		else:
 			c.set_meta("uid", home)
 			home += 1
+		if c.is_in_group("bush") and c.get_meta("uid") % Bush.BEARING != 0:
+			c.make_barren()
 		if c.is_in_group("loot"):
 			c.grid.items.clear()
 			Loot.fill(c.grid, "crate")
 
 
-## Each morning, a few of the places you've emptied turn up something new.
+## Each morning, a few of the places you've searched turn up something new, whatever you left there.
 func restock() -> void:
 	for c in all_props():
-		if c.is_in_group("loot") and c.is_empty() and randf() < 0.25:
+		if c.is_in_group("loot") and not c.grid.items.any(func(it): return it.hidden) and randf() < RESTOCK:
 			Loot.fill(c.grid, "crate")
 			c.settle_lid()
 

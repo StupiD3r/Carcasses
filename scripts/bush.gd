@@ -2,8 +2,10 @@ extends StaticBody3D
 ## Berry bush: press E to pick berries; regrows after a while.
 
 const REGROW_TIME := 90.0
-const REGROW_SURVIVAL := 700.0  # a little over a day
+const REGROW_SURVIVAL := 2400.0  # four days
+const BEARING := 4              # in Survival only one bush in this many has berries
 
+var barren := false
 var ripe := true
 var regrow := 0.0  # seconds until there are berries again
 var berries: Node3D
@@ -25,6 +27,8 @@ func _ready() -> void:
 
 
 func get_prompt() -> String:
+	if barren:
+		return "Bush (no berries)"
 	return "[E] Pick berries" if ripe else "Berry bush (regrowing)"
 
 
@@ -32,11 +36,21 @@ func interact(_player: Node) -> void:
 	if not ripe:
 		return
 	pick(REGROW_SURVIVAL if Game.survival() else REGROW_TIME)
-	Game.add_item("berry", randi_range(3, 5) if Game.survival() else randi_range(2, 3))
+	Game.add_item("berry", randi_range(2, 3))
+
+
+## It never bears fruit.
+func make_barren() -> void:
+	barren = true
+	ripe = false
+	berries.visible = false
+	set_process(false)
 
 
 ## Bare, for this many seconds.
 func pick(seconds: float) -> void:
+	if barren:
+		return
 	ripe = false
 	berries.visible = false
 	regrow = seconds
@@ -44,7 +58,7 @@ func pick(seconds: float) -> void:
 
 
 func pass_time(seconds: float) -> void:
-	if ripe:
+	if ripe or barren:
 		return
 	regrow -= seconds
 	if regrow <= 0.0:

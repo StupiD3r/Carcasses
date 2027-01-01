@@ -116,7 +116,7 @@ func _button(parent: Node, text: String, action: Callable) -> Button:
 
 func _build_main() -> void:
 	var v := _page("main", "CARCASSES", 84)
-	_text(v, "Survive the nights", 20, AMBER)
+	_text(v, "Survive the nights" + ("" if Settings.best_day <= 0 else "      Best: day %d" % Settings.best_day), 20, AMBER)
 	_gap(v, 34)
 	if not Save.read().is_empty():
 		_button(v, "Continue", _on_continue)
@@ -240,9 +240,9 @@ func back() -> void:
 
 ## One camp is kept at a time, so ask before starting over.
 func _on_survival() -> void:
-	if not sure and not Save.read().is_empty():
+	if not sure and Save.exists():
 		sure = true
-		survival_button.text = "Replace your saved camp?"
+		survival_button.text = "Can't read your saved camp. Replace it?" if Save.read().is_empty() else "Replace your saved camp?"
 		return
 	choose("survival")
 

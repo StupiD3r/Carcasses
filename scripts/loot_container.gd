@@ -93,10 +93,9 @@ static func fill(g, kind: String) -> void:
 				var it = Game.Item.make(e[0], amount)
 				if it.rounds > 0:
 					it.rounds = randi_range(0, it.rounds)
+				it.hidden = true
 				g.insert(it)
 				break
-	for it in g.items:
-		it.hidden = true
 
 
 ## Drop a bag of random loot in the world.

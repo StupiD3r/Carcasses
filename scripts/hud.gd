@@ -792,6 +792,8 @@ func _pick_class(id: String) -> void:
 func show_victory() -> void:
 	inventory.close()
 	victory_label.text = "Rescued on day %d.\nInfected killed: %d" % [Game.day, Game.kills]
+	if Game.survival():
+		victory_label.text += "\n" + Settings.record(Game.day)
 	victory_panel.visible = true
 	get_tree().paused = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -807,7 +809,7 @@ func _stay() -> void:
 func show_death(days: int) -> void:
 	inventory.close()
 	if Game.survival():
-		death_label.text = "You survived until day %d.\nInfected killed: %d\nYour camp is lost." % [days, Game.kills]
+		death_label.text = "You survived until day %d.\nInfected killed: %d\nYour camp is lost.\n%s" % [days, Game.kills, Settings.record(days)]
 	else:
 		death_label.text = "You lasted until day %d.\nKills: %d   Best combo: x%d\nChests opened: %d" % [days, Game.kills, Game.best_combo, Game.chests_opened]
 	death_panel.visible = true

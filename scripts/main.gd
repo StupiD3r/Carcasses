@@ -18,6 +18,7 @@ const BOSS_EVERY := 3       # a boss rises every Nth night
 const SURVIVAL_DAY := 600.0 # Survival takes its time
 const AUTOSAVE := 60.0
 const SLEEP_SAFE := 25.0    # no sleeping with infected closer than this
+const RAID_MAX := 12        # the most that come for your camp while you sleep
 
 const SKY_DAY := Color(0.42, 0.52, 0.62)
 const SKY_NIGHT := Color(0.035, 0.05, 0.085)
@@ -35,6 +36,7 @@ var sky_mat: ProceduralSkyMaterial
 var enemies: Node3D
 var missions: Missions
 var gone := false        # you've left the island, so there's nothing more to save
+var raided := 0          # the last night, by day number, that they came while you slept
 
 var time_of_day := DAWN
 var is_night := false
@@ -259,6 +261,8 @@ func _resume(data: Dictionary) -> void:
 	_update_lighting()
 	player.refresh_weapon()
 	Game.say("Day %d. Welcome back to your camp." % Game.day, Color(1, 0.9, 0.5))
+	if Save.damaged:
+		Game.say("Your last save was damaged, so this is the one before it.", Color(1, 0.75, 0.45))
 
 
 func save_run() -> void:
@@ -318,7 +322,7 @@ func _sleep_through(safe: bool) -> void:
 	if player.dead:
 		return
 	var part := 1.0 - time_of_day + 0.001 if is_night else 0.25
-	var woken := randf() < ((0.1 if safe else 0.6) if is_night else 0.08)
+	var woken := randf() < (raid_chance(safe) if is_night else 0.08)
 	if woken:
 		part *= randf_range(0.3, 0.7)
 	Game.needs.sleep(part)
@@ -328,13 +332,34 @@ func _sleep_through(safe: bool) -> void:
 	island.skip_time(part * day_length())
 	_advance(part)
 	_update_lighting()
-	if woken:
+	if woken and is_night:
+		_raid()
+		Game.say("They've found your camp!" + ("" if safe else " Sleep behind walls and under a roof."), Color(1, 0.4, 0.35))
+	elif woken:
 		for e in _spawn_pack(randi_range(1, 3), 15.0, 22.0):
 			e.hear(player.global_position)
 		Game.say("Something woke you." + ("" if safe else " Sleep behind walls and under a roof."), Color(1, 0.5, 0.4))
 	else:
 		Game.say("You slept well." if safe else "You slept badly out in the open, but nothing found you.", Color(0.8, 0.95, 1.0))
 	save_run()
+
+
+## How likely the night's horde is to come for you as you sleep. Once it has, the rest of that night is quieter.
+func raid_chance(safe: bool) -> float:
+	if raided == Game.day:
+		return 0.1 if safe else 0.4
+	return minf(0.3 + (Game.day - 1) * 0.01, 0.5) if safe else 0.7
+
+
+## Half of what the night still had in store, from all sides at once.
+func _raid() -> void:
+	raided = Game.day
+	var left := clampi(ceili(spawn_left * 0.5), 2, RAID_MAX)
+	spawn_left = maxi(spawn_left - left, 0)
+	while left > 0:
+		for e in _spawn_pack(mini(left, 3), 22.0, 32.0):
+			e.besiege()
+		left -= 3
 
 
 func _start_night() -> void:

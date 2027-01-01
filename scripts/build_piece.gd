@@ -55,7 +55,7 @@ const ORDER := ["floor", "wall", "window", "doorway", "gable", "roof", "stairs",
 
 const SURVIVAL_ORDER := ["bed", "barrel"]
 const WATER_MAX := 6.0
-const WATER_TIME := 110.0  # seconds to collect one drink
+const WATER_TIME := 240.0  # seconds to collect one drink: one barrel isn't quite enough to live on
 
 var id := "wall"
 var hp := 100.0

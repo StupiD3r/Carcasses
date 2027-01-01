@@ -11,22 +11,47 @@ const Loot = preload("res://scripts/loot_container.gd")
 static var path := "user://survival.save"
 
 
+static var damaged := false  # the save itself can't be read, and a copy of it is standing in
+
+
+## The save, then the newer one a crash may have left unfinished, then the one before.
+static func _copies() -> Array:
+	return [path, path + ".tmp", path + ".bak"]
+
+
 static func exists() -> bool:
-	return FileAccess.file_exists(path)
+	return _copies().any(func(p): return FileAccess.file_exists(p))
 
 
 static func erase() -> void:
-	if exists():
-		DirAccess.remove_absolute(path)
+	damaged = false
+	for p in _copies():
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(p)
 
 
 ## The saved run, or {} if there is none that this version can read.
 static func read() -> Dictionary:
-	var f := FileAccess.open(path, FileAccess.READ)
+	for p in _copies():
+		var data := _read_file(p)
+		if not data.is_empty():
+			damaged = p != path and FileAccess.file_exists(path)
+			return data
+	damaged = false
+	return {}
+
+
+static func _read_file(from: String) -> Dictionary:
+	if not FileAccess.file_exists(from):
+		return {}
+	var f := FileAccess.open(from, FileAccess.READ)
 	if f == null or f.get_length() < 8:
 		return {}
+	if f.get_32() != f.get_length() - 4:  # it starts with its own size, so half a file shows
+		return {}
+	f.seek(0)
 	var data = f.get_var()
-	if not data is Dictionary or not data.get("version", 0) in [1, VERSION]:
+	if not data is Dictionary or not data.get("version", 0) in [1, VERSION] or not data.has_all(["seed", "class", "day", "at"]):
 		return {}
 	if data["version"] == 1:
 		data["tiles"] = {Vector2i.ZERO: {"props": data["props"], "infected": [], "alone": true}}
@@ -34,14 +59,20 @@ static func read() -> Dictionary:
 
 
 static func write(main) -> bool:
-	# Written beside the old one and then swapped in, so a crash can't leave half a file.
+	# Written beside the old one and then swapped in. The old one is kept as well, so whenever a crash
+	# comes there is a whole save somewhere.
 	var tmp := path + ".tmp"
 	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
 		return false
 	var ok := f.store_var(_collect(main))
 	f.close()
-	return ok and DirAccess.rename_absolute(tmp, path) == OK
+	if not ok:
+		return false
+	if FileAccess.file_exists(path) and not damaged:  # a damaged one mustn't replace the good copy
+		DirAccess.rename_absolute(path, path + ".bak")
+	damaged = false
+	return DirAccess.rename_absolute(tmp, path) == OK
 
 
 # --- Items -----------------------------------------------------------------

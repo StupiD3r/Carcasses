@@ -124,7 +124,7 @@ const RARITY_COLORS := [Color(0.95, 0.95, 0.95), Color(0.4, 0.7, 1.0), Color(1.0
 ## Made at a campfire, in Survival.
 const COOKING := [
 	{"item": "fish_cooked", "verb": "Cooked", "cost": {"fish": 1}},
-	{"item": "stew", "verb": "Cooked", "cost": {"fish": 1, "berry": 4, "water": 1}},
+	{"item": "stew", "verb": "Cooked", "cost": {"fish": 1, "berry": 2, "water": 1}},
 ]
 
 const POWERUPS := {

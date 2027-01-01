@@ -551,7 +551,7 @@ func _knows(delta: float) -> bool:
 		var clear := _spots()
 		if state == "chase":
 			if clear > 0.0:
-				lost = 0.0
+				lost = minf(lost, 0.0)
 				last_seen = target.global_position
 			else:
 				lost += step
@@ -590,7 +590,7 @@ func _spots() -> float:
 func hear(at: Vector3, yours := true) -> void:
 	if state == "chase":
 		if yours:
-			lost = 0.0
+			lost = minf(lost, 0.0)
 			last_seen = at
 		return
 	var off := global_position.distance_to(at) * 0.12  # the further off, the vaguer
@@ -618,6 +618,12 @@ func _start_chase() -> void:
 		alert = 0.5  # a moment's howl before it comes for you
 		_one_shot("alert", randf_range(1.0, 1.35))
 	Game.noise(global_position, 9.0, false)  # its groan stirs those around it
+
+
+## Come for the camp itself: it knows you're in there, and keeps at the walls for a good while.
+func besiege() -> void:
+	_start_chase()
+	lost = -60.0
 
 
 func _forget_way() -> void:
