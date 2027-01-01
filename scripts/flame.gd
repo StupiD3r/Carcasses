@@ -33,6 +33,14 @@ func _ready() -> void:
 	light.light_energy = 2.0
 	light.position.y = 0.84
 	add_child(light)
+	var crackle := AudioStreamPlayer3D.new()
+	crackle.stream = Fx.looped("fire")
+	crackle.volume_db = -4.0
+	crackle.max_db = -2.0
+	crackle.unit_size = 3.0
+	crackle.max_distance = 26.0
+	add_child(crackle)
+	crackle.play(randf() * crackle.stream.get_length())
 
 
 func _process(_delta: float) -> void:

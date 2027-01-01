@@ -102,7 +102,11 @@ func harvest() -> void:
 	Game.noise(global_position, 22.0)
 	hp -= Game.HARVEST_DAMAGE[tier] * Game.harvest_mult()
 	_shake(1.0)
+	var wood: bool = d["tool"] == "axe"
+	Fx.at("chop" if wood else "mine", global_position + Vector3(0, 1.0, 0), -3.0, randf_range(0.94, 1.06), 60.0)
 	if hp <= 0.0:
+		if wood:
+			Fx.at("timber", global_position + Vector3(0, 1.0, 0), -2.0, randf_range(0.94, 1.06), 80.0)
 		var amount := randi_range(d["min"], d["max"])
 		if d["drop"] == "gold":
 			amount = roundi(amount * Game.gold_mult())

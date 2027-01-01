@@ -39,6 +39,7 @@ var hand: Swing
 var health := 100.0
 var stamina := 100.0
 var stamina_delay := 0.0
+var tread := 0.0            # metres since your last footstep
 var spent := false          # too worn out to put any weight behind this swing
 var air_jumps_left := 0
 var attack_cd := 0.0
@@ -407,7 +408,9 @@ func _physics_process(delta: float) -> void:
 			Fx.burst(global_position, Color(1, 1, 1), 8, 3.0, 0.08)
 
 	_step_up(delta)
+	var falling := velocity.y if not is_on_floor() else 0.0
 	move_and_slide()
+	_footsteps(delta, falling, sprinting, in_water)
 	step_noise -= delta
 	if step_noise <= 0.0 and input != Vector2.ZERO and not sneaking and is_on_floor():
 		step_noise = 0.4
@@ -456,6 +459,31 @@ func _physics_process(delta: float) -> void:
 			_eat()
 		if Input.is_action_just_pressed("ultimate") and not Game.survival():
 			_shockwave()
+
+
+## Your own feet, by what's under them. Sneaking is all but silent.
+func _footsteps(delta: float, falling: float, sprinting: bool, in_water: bool) -> void:
+	if not is_on_floor():
+		return
+	if falling < -5.0:
+		tread = 0.0
+		Fx.sound(_underfoot(in_water), -6.0, 0.8)
+		return
+	tread += Vector2(velocity.x, velocity.z).length() * delta
+	if tread > (2.9 if sprinting else (1.5 if sneaking else 2.3)):
+		tread = 0.0
+		Fx.sound(_underfoot(in_water), -8.0 if sprinting else (-24.0 if sneaking else -12.0), randf_range(0.92, 1.08))
+
+
+func _underfoot(in_water: bool) -> String:
+	if in_water:
+		return "step_water"
+	for i in get_slide_collision_count():
+		var hit := get_slide_collision(i)
+		var under := hit.get_collider() as CollisionObject3D
+		if under and hit.get_normal().y > 0.6 and under.collision_layer & 16:
+			return "step_wood"
+	return "step_sand" if global_position.y < 1.4 else "step_grass"
 
 
 func _dash_strike() -> void:
@@ -556,6 +584,7 @@ func _fire_arrows(tier: int) -> void:
 		get_tree().current_scene.add_child(a)
 		a.global_position = from
 		a.look_at(from + dir, Vector3.UP)
+	Fx.sound("bow", -6.0, 0.9 + 0.2 * charge)
 	if charge >= 1.0:
 		Fx.shake(0.15)
 
@@ -605,6 +634,7 @@ func _swing() -> void:
 		if not was:
 			Game.say("You're worn out. Back off and catch your breath.", Color(1, 0.75, 0.45))
 	swing_left = attack_cd * Swing.LANDS
+	Fx.sound("swing", -13.0, randf_range(0.92, 1.08) * (0.8 if spent else 1.0))
 	if weapon == "tool":
 		hand.start(tool_out, attack_cd)
 	else:
@@ -647,6 +677,7 @@ func _land_swing() -> void:
 		stamina_delay = 0.8
 	if hit_any:
 		Game.noise(origin, 8.0)
+		Fx.sound("flesh", -6.0, randf_range(0.92, 1.08))
 		Fx.hitstop(0.07 if any_crit else 0.04)
 		Fx.shake(0.45 if any_crit else 0.25)
 		return
@@ -743,6 +774,8 @@ func take_damage(amount: float, from: Vector3 = Vector3.INF) -> void:
 	amount *= Game.damage_taken_mult()
 	health -= amount
 	invuln = IFRAMES
+	Fx.sound("flesh", -8.0, 0.85)
+	Fx.sound("hurt", -7.0, randf_range(0.95, 1.06))
 	Fx.shake(clampf(amount / 25.0, 0.3, 1.0))
 	if from != Vector3.INF:
 		var away := global_position - from

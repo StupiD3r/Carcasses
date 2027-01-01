@@ -111,6 +111,16 @@ const SIGHT_NIGHT := 14.0
 const MEMORY := 6.0          # seconds they keep after you once you're out of sight
 var state := "wander"        # wander | search | chase
 var goal := Vector3.INF      # where a wander or a search is heading
+# What it says. The infected have a voice; raiders only cry out.
+const VOICES := {"grunt": 1.0, "runner": 1.28, "brute": 0.74, "boss": 0.55}  # how high
+const GROAN_GAP := 450       # ms between groans, or a crowd is just a din
+const SHOUT_GAP := 170       # and between howls or snarls
+static var last_groan := 0
+static var last_shout := 0
+var tone := 1.0              # its own, a little higher or lower than the next one's
+var groan_cd := 0.0
+var cry_cd := 0.0
+var tread := 0.0             # metres since its last footstep
 var notice := 0.0            # 0 to 1, then the chase is on
 var look_cd := 0.0
 var lost := 0.0
@@ -144,6 +154,8 @@ func setup(day: int, kind: String, is_elite: bool = false) -> void:
 	shoot_cd = randf_range(1.0, 2.5)
 	blink_cd = randf_range(3.0, 6.0)
 	hover_phase = randf() * TAU
+	tone = randf_range(0.9, 1.1)
+	groan_cd = randf_range(1.0, 16.0)
 
 
 const LootContainer = preload("res://scripts/loot_container.gd")
@@ -336,6 +348,44 @@ func _locomotion(delta: float, on_floor: bool) -> void:
 		if styles > 0 and (state == "chase" or not Game.survival() or n > (1.2 if anim == "chase" else 1.5)):
 			gait = "chase"
 		_loop(gait, 1.0 if flying() else clampf(n / _pace_of(gait, 1.5), 0.5, 1.8))
+	if on_floor and n > 0.35 and not flying():
+		tread += pace * delta
+		if tread > height * (0.75 if running else 0.45):
+			tread = 0.0
+			Fx.at("step_grass", global_position, -7.0, randf_range(0.8, 0.92), 15.0, false)
+
+
+# --- Voice -----------------------------------------------------------------
+
+func _say(what: String, volume: float, reach: float, must := true) -> bool:
+	if flying():
+		return false
+	if not VOICES.has(type):
+		return Fx.at("hurt", _mouth(), volume, tone * 0.9, reach) if what in ["pain", "death"] else false
+	if what in ["alert", "snarl"]:
+		if Time.get_ticks_msec() - last_shout < SHOUT_GAP:
+			return false
+		last_shout = Time.get_ticks_msec()
+	return Fx.at(what, _mouth(), volume - 3.0, VOICES[type] * tone, reach, must)
+
+
+func _mouth() -> Vector3:
+	return global_position + Vector3(0, height * 0.9, 0)
+
+
+## A groan now and then, and more often the more it's after you.
+func _mutter(delta: float) -> void:
+	cry_cd -= delta
+	groan_cd -= delta
+	if groan_cd > 0.0 or not VOICES.has(type):
+		return
+	if Time.get_ticks_msec() - last_groan < GROAN_GAP:
+		groan_cd = randf_range(0.3, 1.2)
+		return
+	var after := state == "chase" or not Game.survival()
+	groan_cd = randf_range(3.0, 7.0) if after else (randf_range(4.0, 9.0) if state == "search" else randf_range(9.0, 24.0))
+	if _say("groan", -3.0 if after else -6.0, 38.0, false):
+		last_groan = Time.get_ticks_msec()
 
 
 ## Turn towards a direction at a believable speed instead of snapping round.
@@ -360,6 +410,7 @@ func _strike(clip: String, reach: float, drain := 0.0) -> void:
 	strike_drain = drain
 	strike_piece = null
 	_one_shot(clip, 1.25)
+	_say("snarl", -5.0, 30.0)
 
 
 func _land_strike() -> void:
@@ -423,6 +474,7 @@ func _physics_process(delta: float) -> void:
 	_tick_burn(delta)
 	if hp <= 0.0:
 		return
+	_mutter(delta)
 	if fuse >= 0.0:
 		_tick_fuse(delta)
 		if fuse < 0.0:
@@ -616,6 +668,8 @@ func _start_chase() -> void:
 	last_seen = target.global_position
 	if styles > 0 and anim_lock <= 0.0 and stun <= 0.0 and hp == max_hp and global_position.distance_to(target.global_position) > 7.0:
 		alert = 0.5  # a moment's howl before it comes for you
+		_say("alert", -1.0, 60.0)
+		groan_cd = randf_range(2.0, 4.0)
 		_one_shot("alert", randf_range(1.0, 1.35))
 	Game.noise(global_position, 9.0, false)  # its groan stirs those around it
 
@@ -947,6 +1001,7 @@ func _spitter_move(dir: Vector3, dist: float) -> Vector3:
 		get_tree().current_scene.add_child(p)
 		p.global_position = from
 		_one_shot("holding-right-shoot", 1.5)
+		Fx.at("shot_ak", _mouth(), -1.0, randf_range(0.86, 0.94), 110.0)
 	if dist > 15.0:
 		return dir * speed
 	if dist < 9.0:
@@ -1031,6 +1086,7 @@ func _tick_fuse(delta: float) -> void:
 ## Blast that hurts the player and other enemies alike.
 func explode(radius_: float, dmg: float) -> void:
 	var center := global_position + Vector3(0, height * 0.5, 0)
+	Fx.at("explosion", center, 0.0, randf_range(1.05, 1.15), 110.0)
 	Fx.ring(global_position, radius_, Color(1, 0.55, 0.1, 0.9))
 	Fx.burst(center, Color(1, 0.6, 0.1), 30, 11.0, 0.2)
 	Fx.burst(center, Color(0.2, 0.2, 0.2), 16, 6.0, 0.3)
@@ -1140,12 +1196,16 @@ func take_damage(amount: float, push: Vector3, crit: bool = false, is_burn: bool
 		Fx.burst(global_position + Vector3(0, height * 0.6, 0) - global_transform.basis.z * 0.5, Color(0.7, 0.85, 1.0), 8, 5.0, 0.07)
 	elif not is_burn:
 		Fx.burst(global_position + Vector3(0, height * 0.5, 0), TYPES[type]["color"], 6, 4.0, 0.1)
+		if hp > 0.0 and cry_cd <= 0.0:
+			cry_cd = 0.5
+			_say("pain", -4.0, 35.0)
 	if hp <= 0.0:
 		_die()
 
 
 func _die() -> void:
 	var center := global_position + Vector3(0, height * 0.5, 0)
+	_say("death", -4.0, 40.0)
 	Fx.burst(center, TYPES[type]["color"], 40 if is_boss() else 18, 12.0 if is_boss() else 7.0, 0.35 if is_boss() else 0.16)
 	var gold := roundi(randi_range(gold_drop, gold_drop + 2) * Game.gold_mult() * Game.combo_gold_mult())
 	var health := 0

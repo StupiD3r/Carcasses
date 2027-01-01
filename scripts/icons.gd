@@ -27,7 +27,7 @@ func warm(pieces: Array) -> void:
 		jobs.append(get_list_icon.bind(r["item"]))
 	for id in Data.DEFS:
 		jobs.append(get_icon.bind(id))
-	for s in ["dry", "hit", "headshot", "explosion", "mag_in", "mag_out", "bolt", "pin", "shot_ak", "shot_carbine", "shot_pistol"]:
+	for s in Fx.all_sounds():
 		jobs.append(Fx.ready_sound.bind(s))
 	for type in ["grunt", "runner", "brute", "bomber", "spitter", "knight", "vampire", "wraith", "lich", "boss", "colossus"]:
 		jobs.append(Models.ready_model.bind("res://assets/enemies/%s.glb" % type))

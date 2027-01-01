@@ -15,10 +15,21 @@ func hitstop(duration: float) -> void:
 	Engine.time_scale = 0.05
 
 
+## Sounds with several takes, and how many: name_1.wav, name_2.wav...
+const TAKES := {
+	"groan": 5, "alert": 3, "snarl": 3, "pain": 2, "death": 2, "hurt": 3, "step_grass": 4, "step_sand": 3, "step_wood": 3,
+	"step_water": 3, "swing": 3, "flesh": 3, "chop": 3, "mine": 3, "bash": 3,
+}
+const LOOPS := ["wind", "sea", "night", "fire"]
+
 const VOICES := 14
 var _voices: Array[AudioStreamPlayer] = []
 var _next_voice := 0
+const PLACES := 20            # sounds heard from somewhere in the world at the same time
+var _places: Array[AudioStreamPlayer3D] = []
+var _next_place := 0
 var _sounds := {}
+var _last_take := {}
 
 
 func _ready() -> void:
@@ -27,6 +38,33 @@ func _ready() -> void:
 		var v := AudioStreamPlayer.new()
 		add_child(v)
 		_voices.append(v)
+	# A mob, gunfire and a grenade at once would otherwise crackle.
+	var limiter := AudioEffectHardLimiter.new()
+	limiter.ceiling_db = -0.5
+	AudioServer.add_bus_effect(0, limiter)
+	for i in PLACES:
+		var v := AudioStreamPlayer3D.new()
+		v.max_db = 0.0
+		add_child(v)
+		_places.append(v)
+
+
+## Every sound file there is.
+func all_sounds() -> Array:
+	var out := ["dry", "hit", "headshot", "explosion", "mag_in", "mag_out", "bolt", "pin", "shot_ak", "shot_carbine", "shot_pistol", "timber", "bow"]
+	for id in TAKES:
+		for i in TAKES[id]:
+			out.append("%s_%d" % [id, i + 1])
+	return out + LOOPS
+
+
+## Choose between the takes of a sound, never the same one twice running.
+func _take(id: String) -> String:
+	if not TAKES.has(id):
+		return id
+	var n: int = (_last_take.get(id, 0) + randi_range(1, TAKES[id] - 1)) % TAKES[id]
+	_last_take[id] = n
+	return "%s_%d" % [id, n + 1]
 
 
 func ready_sound(id: String) -> void:
@@ -36,6 +74,7 @@ func ready_sound(id: String) -> void:
 
 ## Play a sound from assets/sounds. The oldest one is cut off when all voices are busy.
 func sound(id: String, volume_db := 0.0, pitch := 1.0) -> void:
+	id = _take(id)
 	ready_sound(id)
 	var v := _voices[_next_voice]
 	_next_voice = (_next_voice + 1) % VOICES
@@ -43,6 +82,44 @@ func sound(id: String, volume_db := 0.0, pitch := 1.0) -> void:
 	v.volume_db = volume_db
 	v.pitch_scale = pitch
 	v.play()
+
+
+## Play a sound somewhere in the world, so you can tell where it came from. Can't be heard beyond
+## `reach`. If `must` is false it is left out when a lot is going on already. True if it was played.
+func at(id: String, pos: Vector3, volume_db := 0.0, pitch := 1.0, reach := 40.0, must := true) -> bool:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null or cam.global_position.distance_to(pos) > reach:
+		return false
+	var v: AudioStreamPlayer3D = null
+	for p in _places:
+		if not p.playing:
+			v = p
+			break
+	if v == null:
+		if not must:
+			return false
+		v = _places[_next_place]
+		_next_place = (_next_place + 1) % PLACES
+	id = _take(id)
+	ready_sound(id)
+	v.stream = _sounds[id]
+	v.volume_db = volume_db
+	v.pitch_scale = pitch
+	v.unit_size = reach * 0.12
+	v.max_distance = reach
+	v.global_position = pos
+	v.play()
+	return true
+
+
+## A sound that goes round and round, for a player of its own.
+func looped(id: String) -> AudioStreamWAV:
+	ready_sound(id)
+	var s: AudioStreamWAV = _sounds[id]
+	s.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	s.loop_begin = 0
+	s.loop_end = int(s.get_length() * s.mix_rate)
+	return s
 
 
 var _shown_early := false

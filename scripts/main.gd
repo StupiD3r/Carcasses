@@ -8,6 +8,7 @@ const Hud = preload("res://scripts/hud.gd")
 const Menu = preload("res://scripts/menu.gd")
 const Save = preload("res://scripts/save_game.gd")
 const Missions = preload("res://scripts/missions.gd")
+const Ambience = preload("res://scripts/ambience.gd")
 
 const DAWN := 0.08          # time of day when a run starts
 const DAY_LENGTH := 180.0   # seconds for a full day + night
@@ -69,6 +70,10 @@ func _ready() -> void:
 	missions.main = self
 	missions.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(missions)
+
+	var ambience := Ambience.new()
+	ambience.main = self
+	add_child(ambience)
 
 	hud = Hud.new()
 	hud.player = player

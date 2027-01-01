@@ -198,7 +198,7 @@ func take_damage(amount: float) -> void:
 	hp -= amount
 	Game.noise(global_position, 14.0, false)
 	Fx.burst(middle(), Color(0.45, 0.35, 0.24), 7, 3.5, 0.09)
-	Fx.sound("hit", -8.0, randf_range(0.5, 0.62))
+	Fx.at("bash", middle(), -2.0, randf_range(0.92, 1.1), 60.0)
 	var t := create_tween()
 	t.tween_property(visual, "scale", Vector3(1.02, 0.975, 1.02), 0.04)
 	t.tween_property(visual, "scale", Vector3.ONE, 0.12)
@@ -229,7 +229,7 @@ func collapse() -> void:
 		return
 	Fx.burst(middle(), Color(0.45, 0.35, 0.24), 26, 6.0, 0.16)
 	Fx.burst(middle(), Color(0.5, 0.46, 0.4), 12, 3.0, 0.3)
-	Fx.sound("hit", -2.0, 0.38)
+	Fx.at("bash", middle(), 0.0, 0.66, 80.0)
 	remove()
 
 
