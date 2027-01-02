@@ -41,7 +41,7 @@ const DEFS := {
 		"points": [Vector3(-H, 0, 0), Vector3(H, 0, 0)], "boxes": [[Vector3(G, 2.9, 0.4), Vector3(0, 1.35, 0), 0.0]],
 		"desc": "Tough outer wall. Follows the ground."},
 	"spikes": {"name": "Spikes", "cost": {"wood": 3}, "hp": 90.0, "soft": true, "mid": Vector3(0, 0.4, 0), "points": [],
-		"boxes": [[Vector3(2.4, 0.9, 1.2), Vector3(0, 0.45, 0), 0.0]], "desc": "Cuts and slows enemies that walk through."},
+		"boxes": [[Vector3(2.4, 0.9, 1.2), Vector3(0, 0.45, 0), 0.0]], "desc": "Cuts and slows enemies that walk through, and wears out."},
 	"campfire": {"name": "Campfire", "cost": {"wood": 2, "stone": 3}, "hp": 60.0, "soft": true, "mid": Vector3(0, 0.2, 0), "points": [],
 		"boxes": [[Vector3(1.2, 0.5, 1.2), Vector3(0, 0.25, 0), 0.0]], "desc": "Light, and slowly heals you nearby."},
 	"chest": {"name": "Storage Chest", "cost": {"wood": 5, "scrap": 1}, "hp": 120.0, "mid": Vector3(0, 0.4, 0), "points": [],
@@ -205,6 +205,25 @@ func take_damage(amount: float) -> void:
 	_show_wear()
 	if hp <= 0.0:
 		collapse()
+
+
+## What mending it takes: wood for the share of it that's broken. Arcade asks for nothing.
+func repair_cost() -> Dictionary:
+	if not Game.survival() or hp >= max_hp:
+		return {}
+	return {"wood": maxi(ceili(DEFS[id]["cost"]["wood"] * (1.0 - hp / max_hp)), 1)}
+
+
+## What you get back for taking it down. In Survival what's broken is lost.
+func refund() -> Dictionary:
+	var out := {}
+	for k in DEFS[id]["cost"]:
+		var n: int = DEFS[id]["cost"][k]
+		if Game.survival():
+			n = floori(n * clampf(hp / max_hp, 0.0, 1.0))
+		if n > 0:
+			out[k] = n
+	return out
 
 
 func repair() -> void:
@@ -429,15 +448,18 @@ func _physics_process(delta: float) -> void:
 
 
 func _cut() -> void:
+	# In Survival they stay as sharp as they were, while the infected get tougher, and blunt sooner.
+	var hurt := 10.0 if Game.survival() else 7.0 + Game.day * 3.0
+	var wear := 5.0 if Game.survival() else 3.0
 	for e in get_tree().get_nodes_in_group("enemy"):
 		if not is_instance_valid(e) or e.hp <= 0.0 or e.flying():
 			continue
 		var at: Vector3 = global_transform.affine_inverse() * e.global_position
 		if absf(at.x) < H + e.radius * 0.6 and absf(at.z) < 0.6 + e.radius * 0.6 and absf(at.y) < 1.5:
-			e.take_damage(7.0 + Game.day * 3.0, Vector3.ZERO)
+			e.take_damage(hurt, Vector3.ZERO)
 			if is_instance_valid(e):
 				e.drive *= 0.35
-			hp -= 3.0
+			hp -= wear
 			_show_wear()
 			if hp <= 0.0:
 				collapse()

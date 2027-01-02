@@ -118,7 +118,9 @@ static func _collect(main) -> Dictionary:
 		if t.built:
 			tiles[t.cell] = {"props": _pack_props(main, t), "infected": _pack_infected(t.stowed)}
 		elif main.island.saved.has(t.cell):
-			tiles[t.cell] = main.island.saved[t.cell]
+			var old: Dictionary = main.island.saved[t.cell].duplicate()
+			old["waited"] = old.get("waited", 0.0) + main.island.clock
+			tiles[t.cell] = old
 
 	var pieces: Array = main.get_tree().get_nodes_in_group("building").filter(func(b): return not b.gone)
 	var built := []
@@ -138,7 +140,7 @@ static func _collect(main) -> Dictionary:
 
 	return {
 		"version": VERSION, "seed": Game.run_seed, "class": Game.player_class, "day": Game.day, "kills": Game.kills,
-		"time": main.time_of_day, "night": main.is_night, "spawn_left": main.spawn_left, "infected": _pack_infected(main.enemies.get_children()),
+		"time": main.time_of_day, "night": main.is_night, "spawn_left": main.spawn_left, "raid_at": main.raid_at, "infected": _pack_infected(main.enemies.get_children()),
 		"food": Game.needs.food, "water": Game.needs.water, "rest": Game.needs.rest,
 		"equip": equip, "pockets": _pack_grid(Game.pockets), "pouch": _pack_grid(Game.pouch),
 		"at": p.global_position, "yaw": p.rotation.y, "pitch": p.cam.rotation.x, "health": p.health, "stamina": p.stamina, "weapon": p.weapon,
@@ -166,7 +168,8 @@ static func _pack_infected(list: Array) -> Array:
 	var out := []
 	for e in list:
 		if e.hp > 0.0 and not e.is_queued_for_deletion():
-			out.append({"type": e.type, "at": e.position, "yaw": e.rotation.y, "hp": e.hp, "after": e.state != "wander", "goal": e._goal()})
+			out.append({"type": e.type, "at": e.position, "yaw": e.rotation.y, "hp": e.hp, "after": e.state != "wander", "goal": e._goal(),
+				"siege": e.lost if e.state == "chase" and e.lost < 0.0 else 0.0})
 	return out
 
 
@@ -188,7 +191,8 @@ static func apply_game(d: Dictionary) -> void:
 
 
 ## One chunk, just built from the saved seed: take away what's gone and refill what's been searched.
-static func apply_tile(main, tile, d: Dictionary) -> void:
+## `since` is how many seconds ago it was saved.
+static func apply_tile(main, tile, d: Dictionary, since := 0.0) -> void:
 	for c in tile.all_props():
 		var uid: int = c.get_meta("uid")
 		if not d["props"].has(uid):
@@ -201,6 +205,7 @@ static func apply_tile(main, tile, d: Dictionary) -> void:
 			c.settle_lid()
 		if state.has("regrow") and state["regrow"] > 0.0:
 			c.pick(state["regrow"])
+			c.pass_time(since)
 	_place_infected(main, d["infected"])
 
 
@@ -211,7 +216,10 @@ static func _place_infected(main, list: Array) -> void:
 			e.global_position = i["at"] + Vector3(0, 0.05, 0)
 			e.rotation.y = i["yaw"]
 			e.hp = minf(i["hp"], e.max_hp)
-			if i["after"]:
+			if i.get("siege", 0.0) < 0.0:  # part of a raid, which goes on
+				e.besiege()
+				e.lost = i["siege"]
+			elif i["after"]:
 				e._look_into(i["goal"])
 
 
@@ -220,6 +228,7 @@ static func apply_world(main, d: Dictionary) -> void:
 	main.time_of_day = d["time"]
 	main.is_night = d["night"]
 	main.spawn_left = d["spawn_left"]
+	main.raid_at = d.get("raid_at", -1.0)
 	main.island.saved = d["tiles"].duplicate()
 	for t in main.island.tiles.values():
 		if t.built:

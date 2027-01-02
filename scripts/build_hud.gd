@@ -74,4 +74,11 @@ func _draw() -> void:
 	if b.aimed:
 		var p = b.aimed
 		var hint := "%s   %d / %d" % [Piece.DEFS[p.id]["name"], ceili(p.hp), p.max_hp]
-		_write(Vector2(0, c.y - 40), hint + ("   [E] repair" if p.hp < p.max_hp else ""), 15, Color(0.9, 0.9, 0.85), size.x, HORIZONTAL_ALIGNMENT_CENTER)
+		_write(Vector2(0, c.y - 40), hint + _mending(p), 15, Color(0.9, 0.9, 0.85), size.x, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+func _mending(p) -> String:
+	if p.hp >= p.max_hp:
+		return ""
+	var cost: Dictionary = p.repair_cost()
+	return "   [E] repair" + ("" if cost.is_empty() else "  (%s)" % Game.cost_text(cost))

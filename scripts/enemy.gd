@@ -674,10 +674,11 @@ func _start_chase() -> void:
 	Game.noise(global_position, 9.0, false)  # its groan stirs those around it
 
 
-## Come for the camp itself: it knows you're in there, and keeps at the walls for a good while.
+## Come for the camp itself: it knows you're in there, and keeps at the walls for a good while
+## once it has got there.
 func besiege() -> void:
 	_start_chase()
-	lost = -60.0
+	lost = -45.0 - global_position.distance_to(target.global_position) / speed
 
 
 func _forget_way() -> void:

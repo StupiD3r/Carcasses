@@ -85,10 +85,7 @@ func tick(delta: float, controls: bool) -> void:
 		dismantle(aimed)
 	if Input.is_action_just_pressed("interact") and aimed:
 		if aimed.hp < aimed.max_hp:
-			aimed.repair()
-			player.wave_tool()
-			Fx.sound("hit", -6.0, 0.8)
-			Game.say("%s repaired" % Piece.DEFS[aimed.id]["name"], Color(0.8, 1.0, 0.8))
+			mend(aimed)
 		else:
 			aimed.interact(player)
 
@@ -260,8 +257,18 @@ func _check(d: Dictionary) -> void:
 		problem = "The ground is in the way"
 	elif _blocked(d):
 		problem = "Something is in the way"
+	elif _on_landing(at.origin):
+		problem = "Keep the landing zone clear"
 	elif not Game.can_afford(d["cost"]):
 		problem = "Not enough materials"
+
+
+## Where the helicopter is to come down, once you know of it.
+func _on_landing(p: Vector3) -> bool:
+	var jobs = get_tree().current_scene.missions
+	if not jobs.on or jobs.step != 3:
+		return false
+	return Vector2(p.x - jobs.sites[3].x, p.z - jobs.sites[3].z).length() < jobs.STEPS[3]["clear"]
 
 
 ## Pieces that would share a corner with the ghost (or that it would stand on).
@@ -343,11 +350,24 @@ func place() -> bool:
 	return true
 
 
-## Take it down and get everything back.
+func mend(p) -> void:
+	var cost: Dictionary = p.repair_cost()
+	if not Game.spend(cost):
+		Game.say("Need %s to repair it" % Game.cost_text(cost), Color(1, 0.6, 0.5))
+		return
+	p.repair()
+	player.wave_tool()
+	Fx.sound("hit", -6.0, 0.8)
+	Game.say("%s repaired" % Piece.DEFS[p.id]["name"], Color(0.8, 1.0, 0.8))
+
+
+## Take it down and get back what's still good.
 func dismantle(p) -> void:
-	for id in Piece.DEFS[p.id]["cost"]:
-		Game.add_item(id, Piece.DEFS[p.id]["cost"][id], true)
-	Game.say("%s taken down, materials returned" % Piece.DEFS[p.id]["name"], Color(0.85, 1.0, 0.85))
+	var back: Dictionary = p.refund()
+	for id in back:
+		Game.add_item(id, back[id], true)
+	var got := "materials returned" if back == Piece.DEFS[p.id]["cost"] else ("only %s was still good" % Game.cost_text(back) if not back.is_empty() else "nothing was worth keeping")
+	Game.say("%s taken down, %s" % [Piece.DEFS[p.id]["name"], got], Color(0.85, 1.0, 0.85))
 	player.wave_tool()
 	Fx.burst(p.middle(), Color(0.6, 0.48, 0.32), 14, 4.0, 0.1)
 	Fx.sound("hit", -4.0, 0.5)

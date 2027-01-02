@@ -274,7 +274,9 @@ func restore(t: Island) -> void:
 	if saved.has(t.cell):
 		var data: Dictionary = saved[t.cell]
 		saved.erase(t.cell)
-		get_parent().Save.apply_tile(get_parent(), t, data)
+		get_parent().Save.apply_tile(get_parent(), t, data, clock + data.get("waited", 0.0))
+		for i in data.get("mornings", 0):
+			t.restock()
 
 
 ## Each morning, a few of the places you've emptied turn up something new.
@@ -282,6 +284,8 @@ func restock() -> void:
 	for t: Island in tiles.values():
 		if t.built:
 			t.restock()
+	for cell in saved:  # these catch up when they're next built
+		saved[cell]["mornings"] = saved[cell].get("mornings", 0) + 1
 
 
 ## Time went by at once, as when you sleep.

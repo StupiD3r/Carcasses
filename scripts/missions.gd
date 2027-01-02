@@ -100,12 +100,36 @@ func _pick_sites() -> void:
 	dice.seed = hash([Game.run_seed, "missions"])
 	var first := dice.randi() % 8
 	for k in [first, first + dice.randi_range(2, 3), first + dice.randi_range(5, 6)]:
-		_pick_site(main.island.tiles[RING[k % 8]], dice, STEPS[sites.size()]["clear"])
-	_pick_site(main.island.tiles[Vector2i.ZERO], dice, STEPS[3]["clear"])
+		sites.append(_pick_site(main.island.tiles[RING[k % 8]], dice, STEPS[sites.size()]["clear"]))
+		turns.append(dice.randf() * TAU)
+	sites.append(_pick_site(main.island.tiles[Vector2i.ZERO], dice, STEPS[3]["clear"]))
+	turns.append(dice.randf() * TAU)
 
 
-## The flattest dry ground in a chunk, away from camps and from anything you've built.
-func _pick_site(t, dice: RandomNumberGenerator, room: float) -> void:
+## The landing zone was chosen on the first day. If you've since built there, or keep things there,
+## find it another place before it's marked and cleared.
+func _move_landing() -> void:
+	var t = main.island.tiles[Vector2i.ZERO]
+	var room: float = STEPS[3]["clear"]
+	if not _yours(t, sites[3], room):
+		return
+	var dice := RandomNumberGenerator.new()
+	dice.seed = hash([Game.run_seed, "landing"])
+	sites[3] = _pick_site(t, dice, room)
+	roots[3].position = sites[3]
+
+
+## Is anything of yours within `room` of a spot: a building, or a crate you've been through and left things in?
+func _yours(t, at: Vector3, room: float) -> bool:
+	var close := func(p: Vector3) -> bool: return Vector2(p.x - at.x, p.z - at.z).length() < room
+	if get_tree().get_nodes_in_group("building").any(func(b): return close.call(b.global_position)):
+		return true
+	return Game.survival() and t.built and t.all_props().any(func(c): return c.is_in_group("loot") and not c.grid.items.is_empty() \
+		and not c.grid.items.any(func(it): return it.hidden) and close.call(c.position + t.position))
+
+
+## The flattest dry ground in a chunk, away from camps and from anything of yours.
+func _pick_site(t, dice: RandomNumberGenerator, room: float) -> Vector3:
 	t.find_camps()
 	var best := INF
 	var spot := Vector3.ZERO
@@ -123,13 +147,12 @@ func _pick_site(t, dice: RandomNumberGenerator, room: float) -> void:
 			score += 10.0
 		if t.start != Vector3.INF and at.distance_to(t.start) < 25.0:
 			score += 10.0
-		if get_tree().get_nodes_in_group("building").any(func(b): return b.global_position.distance_to(at + t.position) < room + 5.0):
+		if score < best and _yours(t, at + t.position, room + 5.0):
 			score += 20.0
 		if score < best:
 			best = score
 			spot = at
-	sites.append(spot + t.position)
-	turns.append(dice.randf() * TAU)
+	return spot + t.position
 
 
 ## A chunk has just been built: stand its site on the real ground, and clear what grew there.
@@ -278,6 +301,8 @@ func _advance() -> void:
 	if finished():
 		main.escape()
 		return
+	if step == 3:
+		_move_landing()
 	Game.say("Mission complete: %s" % s["name"], LIVE)
 	Game.say(s["done"], Color(1, 0.95, 0.7))
 	if s["reward"] != "":

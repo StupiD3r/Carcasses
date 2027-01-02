@@ -19,7 +19,8 @@ const BOSS_EVERY := 3       # a boss rises every Nth night
 const SURVIVAL_DAY := 600.0 # Survival takes its time
 const AUTOSAVE := 60.0
 const SLEEP_SAFE := 25.0    # no sleeping with infected closer than this
-const RAID_MAX := 12        # the most that come for your camp while you sleep
+const RAID_MAX := 12        # the most that come for your camp at once
+const CAMP_REACH := 25.0    # this near to your bed, you're at home
 
 const SKY_DAY := Color(0.42, 0.52, 0.62)
 const SKY_NIGHT := Color(0.035, 0.05, 0.085)
@@ -37,7 +38,7 @@ var sky_mat: ProceduralSkyMaterial
 var enemies: Node3D
 var missions: Missions
 var gone := false        # you've left the island, so there's nothing more to save
-var raided := 0          # the last night, by day number, that they came while you slept
+var raid_at := -1.0      # the time tonight when they may come for your camp, or -1 once that's settled
 
 var time_of_day := DAWN
 var is_night := false
@@ -176,6 +177,8 @@ func _process(delta: float) -> void:
 	light_timer -= delta
 	if light_timer <= 0.0:
 		light_timer = 0.2 if Game.survival() else 0.05
+		if is_night and raid_at >= 0.0 and time_of_day >= raid_at:
+			_raid_awake()
 		_update_lighting()
 
 
@@ -189,6 +192,7 @@ func _advance(part: float) -> void:
 	if time_of_day >= 1.0:
 		time_of_day -= 1.0
 		is_night = false
+		raid_at = -1.0
 		Game.day += 1
 		if Game.survival():
 			island.restock()
@@ -328,6 +332,8 @@ func _sleep_through(safe: bool) -> void:
 		return
 	var part := 1.0 - time_of_day + 0.001 if is_night else 0.25
 	var woken := randf() < (raid_chance(safe) if is_night else 0.08)
+	var night := is_night
+	var first := raid_at >= 0.0
 	if woken:
 		part *= randf_range(0.3, 0.7)
 	Game.needs.sleep(part)
@@ -337,8 +343,10 @@ func _sleep_through(safe: bool) -> void:
 	island.skip_time(part * day_length())
 	_advance(part)
 	_update_lighting()
-	if woken and is_night:
-		_raid()
+	if night:
+		raid_at = -1.0
+	if woken and night:
+		_raid(first, 22.0, 32.0)
 		Game.say("They've found your camp!" + ("" if safe else " Sleep behind walls and under a roof."), Color(1, 0.4, 0.35))
 	elif woken:
 		for e in _spawn_pack(randi_range(1, 3), 15.0, 22.0):
@@ -349,28 +357,70 @@ func _sleep_through(safe: bool) -> void:
 	save_run()
 
 
-## How likely the night's horde is to come for you as you sleep. Once it has, the rest of that night is quieter.
+## How likely the horde is to come for your camp. That's settled once a night, asleep or awake, and the
+## rest of the night is quieter.
 func raid_chance(safe: bool) -> float:
-	if raided == Game.day:
+	if raid_at < 0.0:
 		return 0.1 if safe else 0.4
 	return minf(0.3 + (Game.day - 1) * 0.01, 0.5) if safe else 0.7
 
 
-## Half of what the night still had in store, from all sides at once.
-func _raid() -> void:
-	raided = Game.day
-	var left := clampi(ceili(spawn_left * 0.5), 2, RAID_MAX)
+## Your bed, if you're near it, or else something you built. Null when you're away from home.
+func camp_near(at: Vector3) -> Node3D:
+	var near: Array = get_tree().get_nodes_in_group("building").filter(func(b): return b.global_position.distance_to(at) < CAMP_REACH)
+	for b in near:
+		if b.id == "bed":
+			return b
+	return near[0] if near.size() >= 5 else null
+
+
+## Staying up is no way round it: the time has come, and they come if you're home. If you aren't, it
+## waits until you are.
+func _raid_awake() -> void:
+	var camp := camp_near(player.global_position)
+	if camp == null:
+		return
+	var safe := sheltered(camp.global_position if camp.id == "bed" else player.global_position)
+	var coming := randf() < raid_chance(safe)
+	raid_at = -1.0
+	if coming and _raid(true, 38.0, 52.0) > 0:  # from further off, where you don't see them appear
+		Game.say("They've found your camp!", Color(1, 0.4, 0.35))
+
+
+## Half of the night's horde from all sides at once, or of what's left of it if it has come before.
+## Returns how many came.
+func _raid(first: bool, min_r: float, max_r: float) -> int:
+	var left := clampi(ceili((night_wave_size() if first else spawn_left) * 0.5), 2, RAID_MAX)
 	spawn_left = maxi(spawn_left - left, 0)
+	_make_room(left)
+	var came := 0
 	while left > 0:
-		for e in _spawn_pack(mini(left, 3), 22.0, 32.0):
+		for e in _spawn_pack(mini(left, 3), min_r, max_r):
 			e.besiege()
+			came += 1
 		left -= 3
+	return came
+
+
+## Strays far off make way, so a full map doesn't stop a raid.
+func _make_room(count: int) -> void:
+	var over := enemies.get_child_count() + count - MAX_ENEMIES
+	if over <= 0:
+		return
+	var far := func(e) -> float: return e.global_position.distance_to(player.global_position)
+	var strays := enemies.get_children().filter(func(e): return e.state == "wander" and far.call(e) > 60.0)
+	strays.sort_custom(func(a, b): return far.call(a) > far.call(b))
+	for e in strays.slice(0, over):
+		enemies.remove_child(e)
+		e.queue_free()
 
 
 func _start_night() -> void:
 	is_night = true
 	spawn_left = night_wave_size()
 	spawn_timer = 1.0
+	if Game.survival():
+		raid_at = NIGHT_START + (1.0 - NIGHT_START) * randf_range(0.1, 0.5)
 	if is_boss_night():
 		var kinds := ["boss", "colossus", "lich"]
 		var kind: String = kinds[(Game.day / BOSS_EVERY - 1) % kinds.size()]
